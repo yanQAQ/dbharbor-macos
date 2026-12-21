@@ -11,6 +11,7 @@ const { version } = JSON.parse(await readFile("package.json", "utf8"));
 const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   appType: "custom",
+  optimizeDeps: { noDiscovery: true, include: [] },
 });
 try {
   const { EngineMark } = await server.ssrLoadModule("/src/features/connections/EngineMark.tsx");

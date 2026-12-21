@@ -1,4 +1,19 @@
 /* global document, window */
+// 首次加载中断时重试一次。用户已经切换截图时，保留当前选择。
+for (const image of document.querySelectorAll("img[src]")) {
+  function retry() {
+    const src = image.src;
+    if (src.includes("?retry=")) return;
+    window.setTimeout(() => {
+      if (image.src === src && image.complete && !image.naturalWidth) {
+        image.src = src + "?retry=1";
+      }
+    }, 650);
+  }
+  image.addEventListener("error", retry);
+  if (image.complete && !image.naturalWidth) retry();
+}
+
 const menu = document.querySelector("#menu");
 const nav = document.querySelector("#nav");
 function openNav(open) {

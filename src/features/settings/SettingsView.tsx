@@ -1,3 +1,4 @@
+import { UpdatePanel } from "./UpdatePanel";
 import {
   CircleHelp,
   Languages,
@@ -110,6 +111,7 @@ export function SettingsView() {
             aria-controls={"settings-" + id}
             onClick={(e) => {
               setSelected(id);
+              useUiStore.setState({ settingsTarget: id });
               e.currentTarget.closest(".settings-scroll")?.scrollTo({ top: 0 });
             }}
           >
@@ -181,6 +183,7 @@ export function SettingsView() {
                 </span>
               </div>
             </div>
+            <UpdatePanel />
             {info?.appDataDir && <InfoRow label={t("settings.dataDir")} value={info.appDataDir} />}
             <InfoRow label={t("settings.repo")} value={t("settings.repoValue")} />
             <div className="px-4 py-3">

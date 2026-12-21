@@ -28,8 +28,8 @@ pub type EventSink<'a> = &'a mut (dyn FnMut(StreamEvent) + Send);
 /// 一条 SSE 事件的大小上限。
 const MAX_SSE_EVENT_BYTES: usize = 16 << 20;
 /// 一次对话请求的规模上限：条数、总字节数、工具个数。
-const MAX_MESSAGES: usize = 1_000;
-const MAX_REQUEST_BYTES: usize = 8 << 20;
+pub(super) const MAX_MESSAGES: usize = 1_000;
+pub(super) const MAX_REQUEST_BYTES: usize = 8 << 20;
 const MAX_TOOLS: usize = 128;
 const MAX_TOOL_NAME: usize = 64;
 

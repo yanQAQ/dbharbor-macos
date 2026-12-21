@@ -201,7 +201,7 @@ fn the_wire_format_matches_the_frontend_types() {
         },
         usage: None,
         warning: None,
-        stop: TurnStop::RoundLimit,
+        stop: TurnStop::Answered,
     };
     let wire = serde_json::to_value(&outcome).unwrap();
     assert_eq!(
@@ -216,7 +216,7 @@ fn the_wire_format_matches_the_frontend_types() {
             "context": { "estimatedInputTokens": 10, "availableTokens": 100, "droppedTurns": 1, "droppedMessages": 2 },
             "usage": null,
             "warning": null,
-            "stop": "round_limit"
+            "stop": "answered"
         })
     );
     assert_eq!(
@@ -303,7 +303,7 @@ fn the_transcript_stays_a_valid_request() {
                 content: "{\"rowCount\":1}".to_string(),
             },
             ChatMessage::User {
-                content: "（系统）本轮的工具调用次数已经用完".to_string(),
+                content: "请总结查询结果".to_string(),
             },
         ],
         tools: Vec::new(),
@@ -313,7 +313,5 @@ fn the_transcript_stays_a_valid_request() {
 
 #[test]
 fn the_limits_are_what_the_plan_says() {
-    assert_eq!(MAX_TOOL_CALLS, 8, "计划书 4.6：一轮最多 8 次工具调用");
-    assert_eq!(service::MAX_ROUNDS, MAX_TOOL_CALLS + 1);
     assert_eq!(tools::MAX_ROWS, 200, "计划书 4.7：行数据限行默认 200");
 }

@@ -8,6 +8,17 @@ const destination = "dist/website";
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
+const update = JSON.parse(await readFile("website/latest.json", "utf8"));
+const mac = update.platforms["darwin-aarch64"];
+if (
+  update.version !== version ||
+  !mac.signature ||
+  mac.url !==
+    `https://github.com/yanQAQ/dbharbor-macos/releases/download/v${version}/DBHarbor_${version}_aarch64.app.tar.gz`
+) {
+  throw new Error("请先同步当前版本的签名更新清单");
+}
+await copyFile("website/latest.json", destination + "/latest.json");
 const server = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   appType: "custom",

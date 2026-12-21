@@ -13,7 +13,7 @@ export interface UiState {
   activeView: ViewId;
   compact: boolean;
   toggleSidebar: () => void;
-  settingsTarget: "appearance" | "channels";
+  settingsTarget: "appearance" | "channels" | "safety" | "storage" | "about";
   openChannels: () => void;
   catalog: boolean;
   showCatalog: () => void;

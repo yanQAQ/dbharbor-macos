@@ -6549,11 +6549,12 @@ async function runChatScenarios(
       `${query.error} ${shapeOf(query.cards)} ${queryCard?.innerText.slice(0, 120)}`,
     );
     check(
-      "AI 助手：回答结束之后结果表格还在，用量条显示了今天的用量",
+      "AI 助手：回答后显示单次上下文，今日用量仅在渠道设置中显示",
       !!queryCard &&
         rowsIn(queryCard) === 3 &&
-        (document.querySelector("[data-chat-usage]")?.textContent ?? "").includes("今日 tokens"),
-      `${queryCard ? rowsIn(queryCard) : "没有"} 行；${document.querySelector("[data-chat-usage]")?.textContent ?? "没有用量条"}`,
+        !document.querySelector("[data-chat-usage]") &&
+        (document.querySelector("[data-chat-context]")?.textContent ?? "").includes("单次上下文"),
+      document.querySelector("[data-chat-context]")?.textContent ?? "没有上下文",
     );
     document.querySelector<HTMLButtonElement>("[data-sql-run]")?.click();
     const block = await waitFor("代码块的查询结果", () =>

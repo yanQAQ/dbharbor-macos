@@ -1,4 +1,4 @@
-//! 端到端（续）：两个上限、写提议的各种结局、代码块协议降级、Schema 上下文、行数与单元格的上限、
+//! 端到端（续）：多轮工具调用、写提议的各种结局、代码块协议降级、Schema 上下文、行数与单元格的上限、
 //! 出错、审计库不可用、一次对话只跑一轮。环境见 [`super::support`]。
 
 use std::{
@@ -22,126 +22,77 @@ use crate::{
 };
 
 // ---------------------------------------------------------------------------
-// 上限
+// 工具调用与结果大小
 // ---------------------------------------------------------------------------
 
-/// 模型每一轮都要再查一次，停不下来：执行满 8 次之后不再执行，第 9 次请求不带工具定义，
-/// 模型还要调就到此为止。
 #[tokio::test]
-async fn the_loop_stops_after_eight_tool_calls() {
+async fn tools_remain_available_until_the_model_answers() {
     let lab = Lab::start(
         (0..12)
             .map(|_| calls(&[sql_call("run_readonly_sql", "SELECT 1")]))
+            .chain(std::iter::once(says("查完了")))
             .collect(),
         true,
     )
     .await;
-    let run = lab.send(&lab.input("一直查", None));
-    let outcome = run.task.await.unwrap().unwrap();
-    assert_eq!(outcome.stop, TurnStop::RoundLimit);
-    let messages = lab.messages(&outcome);
-    let done = tools(&messages);
-    assert_eq!(done.len(), 9, "8 次执行了，第 9 次没有");
-    assert_eq!(
-        done.iter()
-            .map(|(_, status, _)| *status)
-            .collect::<Vec<_>>(),
-        (0..8)
-            .map(|_| ToolStatus::Done)
-            .chain(std::iter::once(ToolStatus::Refused))
-            .collect::<Vec<_>>()
-    );
-    assert!(done[8].2.contains("已经用完"), "{}", done[8].2);
-    assert_eq!(
-        lab.actions(),
-        vec![AiAction::Read; 8],
-        "审计里也只有 8 次查询"
-    );
-    assert!(
-        matches!(messages.last().unwrap(), super::StoredMessage::Notice { text, .. } if text.contains("到了上限")),
-        "{}",
-        outline(&messages).last().unwrap()
-    );
-
+    let outcome = lab
+        .send(&lab.input("连续查询", None))
+        .task
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.stop, TurnStop::Answered);
+    assert_eq!(lab.actions(), vec![AiAction::Read; 12]);
     let bodies = lab.bodies();
-    assert_eq!(bodies.len(), 9, "请求了 9 次模型");
-    for request in &bodies[..8] {
-        assert!(request.get("tools").is_some(), "前 8 次请求带工具定义");
+    assert_eq!(bodies.len(), 13);
+    assert!(bodies.iter().all(|r| r.get("tools").is_some()));
+    let sent = bodies.last().unwrap()["messages"].as_array().unwrap();
+    assert_eq!(sent.len(), 2 + 12 * 2);
+    for pair in sent[2..].chunks_exact(2) {
+        assert_eq!(pair[0]["role"], "assistant");
+        assert_eq!(pair[1]["role"], "tool");
+        assert_eq!(pair[1]["tool_call_id"], pair[0]["tool_calls"][0]["id"]);
     }
-    let ninth = &bodies[8];
-    assert!(
-        ninth.get("tools").is_none(),
-        "用满之后的那一次不带工具定义，模型只能作答"
-    );
-    assert!(
-        texts(ninth).contains("工具调用次数已经用完"),
-        "{}",
-        texts(ninth)
-    );
-    // 第 8 次请求之前已经做完 7 轮工具：每个工具结果都紧跟在发起它的那条回复后面
-    let eighth = &bodies[7]["messages"];
-    assert_eq!(eighth.as_array().unwrap().len(), 1 + 1 + 7 * 2);
-    assert_eq!(
-        (eighth[14]["role"].as_str(), eighth[15]["role"].as_str(),),
-        (Some("assistant"), Some("tool")),
-        "工具结果紧跟在发起它的那条回复后面"
-    );
-    assert_eq!(
-        eighth[15]["tool_call_id"].as_str(),
-        eighth[14]["tool_calls"][0]["id"].as_str(),
-        "按调用编号对回它发起的那次调用"
-    );
 }
 
-/// 模型一次报了 10 个调用：只执行前 8 个，其余的一个都不执行，也不再请求模型。
 #[tokio::test]
-async fn calls_beyond_the_limit_in_one_batch_are_not_executed() {
+async fn a_large_batch_returns_every_tool_result() {
     let batch: Vec<_> = (0..10)
         .map(|_| sql_call("run_readonly_sql", "SELECT 1"))
         .collect();
-    let lab = Lab::start(vec![calls(&batch)], true).await;
-    let run = lab.send(&lab.input("查", None));
-    let outcome = run.task.await.unwrap().unwrap();
-    assert_eq!(outcome.stop, TurnStop::RoundLimit);
-    let done = tools(&lab.messages(&outcome));
-    assert_eq!(done.len(), 10);
-    assert_eq!(
-        done.iter()
-            .filter(|(_, status, _)| *status == ToolStatus::Done)
-            .count(),
-        8
-    );
-    assert_eq!(
-        done.iter()
-            .filter(|(_, status, _)| *status == ToolStatus::Refused)
-            .count(),
-        2
-    );
-    assert_eq!(lab.actions(), vec![AiAction::Read; 8]);
-    assert_eq!(lab.bodies().len(), 1, "不再请求模型");
+    let lab = Lab::start(vec![calls(&batch), says("完成")], true).await;
+    let outcome = lab
+        .send(&lab.input("查", None))
+        .task
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.stop, TurnStop::Answered);
+    assert_eq!(lab.actions(), vec![AiAction::Read; 10]);
+    assert_eq!(lab.bodies()[1]["messages"].as_array().unwrap().len(), 13);
 }
 
-/// 模型反复报不认识的工具：一次都不执行。也不能让它无限刷下去——请求的轮数有上限。
 #[tokio::test]
-async fn invalid_calls_never_run_and_cannot_loop_forever() {
+async fn invalid_calls_stay_refused_across_many_rounds() {
     let lab = Lab::start(
-        (0..20)
+        (0..11)
             .map(|_| calls(&[call("exec_sql", json!({}))]))
+            .chain(std::iter::once(says("未执行")))
             .collect(),
         true,
     )
     .await;
     let run = lab.send(&lab.input("执行", None));
     let outcome = run.task.await.unwrap().unwrap();
-    assert_eq!(outcome.stop, TurnStop::RoundLimit);
-    assert!(lab.ai_events().is_empty(), "什么都没执行");
-    assert_eq!(lab.bodies().len(), 9, "请求的轮数有上限");
+    assert_eq!(outcome.stop, TurnStop::Answered);
+    assert!(lab.ai_events().is_empty());
+    assert_eq!(lab.bodies().len(), 12);
     assert_eq!(
         lab.events(&run.seen)
             .iter()
-            .filter(|event| matches!(event, ChatEvent::ToolInvalid { .. }))
+            .filter(|e| matches!(e, ChatEvent::ToolInvalid { .. }))
             .count(),
-        9
+        11
     );
     assert!(tools(&lab.messages(&outcome))
         .iter()
@@ -1042,13 +993,16 @@ async fn a_failing_channel_ends_the_turn_with_an_error_and_a_note() {
         "{}",
         outline(&messages)[1]
     );
-    // 接着聊：上一轮没有回答的那句不回放
+    // 接着聊：保留上轮问题，不回放报错细节
     let run = lab.send(&lab.input("没事", Some(&conversation)));
     let outcome = run.task.await.unwrap().unwrap();
     assert_eq!(outcome.stop, TurnStop::Answered);
     let second = texts(&lab.bodies()[1]);
     assert!(
-        second.contains("没事") && !second.contains("你好"),
+        second.contains("没事")
+            && second.contains("你好")
+            && second.contains("未完成")
+            && !second.contains("Incorrect API key"),
         "{second}"
     );
     // 这一次对话里：两次用户消息、一条说明、一句回答

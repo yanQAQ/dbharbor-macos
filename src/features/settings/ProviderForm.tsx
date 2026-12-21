@@ -644,7 +644,7 @@ export function ProviderForm({
             </Field>
           </div>
           <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-            达到上限后当天的请求不再发出。每次请求发出前先把最坏情况记进账本，结束后按渠道实报的用量结算；
+            两项留空时只统计用量。填写后，达到自设上限会暂停当天的请求。每次请求发出前先把最坏情况记进账本，结束后按渠道实报的用量结算；
             用量记在数据目录的 <code className="font-mono">config/ai-usage.json</code>{" "}
             里，只有数字。
           </p>

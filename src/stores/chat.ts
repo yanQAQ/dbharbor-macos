@@ -226,12 +226,26 @@ export const useChatStore = create<ChatState>()((set, get) => {
 
     newConversation: () => {
       void leaveAwaiting();
-      set({ conversationId: null, messages: [], awaiting: null, error: null, warning: null });
+      set({
+        conversationId: null,
+        messages: [],
+        awaiting: null,
+        error: null,
+        warning: null,
+        context: null,
+      });
     },
 
     openConversation: async (conversationId) => {
       await leaveAwaiting();
-      set({ conversationId, messages: [], awaiting: null, error: null, warning: null });
+      set({
+        conversationId,
+        messages: [],
+        awaiting: null,
+        error: null,
+        warning: null,
+        context: null,
+      });
       await loadMessages(conversationId);
     },
 
@@ -258,7 +272,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
       const content = text.trim();
       if (!connectionId || !content || running) return;
       let userMessageId: number | null = null;
-      let stop: "answered" | "round_limit" | "cancelled" | null = null;
+      let stop: "answered" | "cancelled" | null = null;
       const optimisticId = -Date.now();
       set({
         running: true,

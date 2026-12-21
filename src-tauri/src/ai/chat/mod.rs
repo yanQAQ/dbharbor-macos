@@ -10,7 +10,6 @@
 //! | 工具名与参数必须合法 | [`tools`]：白名单里精确匹配，参数按结构严格解析 |
 //! | 只读查询必须是只读的 | [`query`]：先分级，只放行恰好一句的 L0；再由数据库在只读事务里兜底 |
 //! | 写操作只能提议、不能执行 | [`service`]：这里只调用闸门的"提议"，从不调用"确认 / 执行"；执行只能由用户在卡片上点 |
-//! | 一轮最多 8 次工具调用 | [`service`]：到顶就不再执行，并让模型直接作答 |
 //! | 行数、单元格长度、结果大小有上限 | [`query`]：硬上限，到顶即截断 |
 //! | 默认不外发行数据 | [`preferences`] + [`query`]：示例数据的开关默认关；上下文里只有结构 |
 //! | 做过的每件事都有审计 | 闸门的审计库（`harbor.db` 的 `ai_events`），审计库不可用就不碰数据库 |
@@ -39,9 +38,6 @@ pub use history::{ConversationSummary, StoredMessage, ToolStatus};
 pub use preferences::{PreferenceStore, Preferences};
 pub use service::{ChatService, TurnStop};
 pub use tools::ToolArguments;
-
-/// 一轮里最多执行多少次工具调用（计划书 4.6：防止死循环烧 token）。
-pub const MAX_TOOL_CALLS: u32 = 8;
 
 /// 用户发起一轮对话。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

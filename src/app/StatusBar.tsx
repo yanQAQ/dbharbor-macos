@@ -1,3 +1,4 @@
+import { useUpdates } from "@/stores/updates";
 import { ActivityCenter } from "@/features/jobs/Activity";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { cn } from "@/lib/cn";
@@ -71,6 +72,7 @@ export function StatusBar() {
     Object.values(state.edits).reduce((total, edits) => total + pendingCount(edits), 0),
   );
 
+  const update = useUpdates((s) => s.phase);
   const status = engineStatus(info, error, locale);
 
   return (
@@ -105,7 +107,21 @@ export function StatusBar() {
       >
         {translate(locale, "status.help")} (?)
       </button>
-      <span className="shrink-0 tabular-nums">{versionLabel(info)}</span>
+      <button
+        type="button"
+        className="shrink-0 tabular-nums hover:underline"
+        title={locale === "en-US" ? "About and updates" : "关于与更新"}
+        onClick={() =>
+          useUiStore.setState({ activeView: "settings", settingsTarget: "about", catalog: false })
+        }
+      >
+        {update === "available" && (
+          <span className="mr-2 text-brand">
+            {locale === "en-US" ? "Update available" : "发现新版本"}
+          </span>
+        )}
+        {versionLabel(info)}
+      </button>
     </footer>
   );
 }

@@ -5,11 +5,7 @@
 //! "执行"、前端调用 `safety_confirm` 的时候。之后前端把闸门给的变更编号传回来，这里到审计库里核对
 //! 它确实发生过、确实是这份提议的那条语句，再把结果告诉模型；核对不上就按"没有执行"回。
 //!
-//! 两个上限都是硬的，到顶即停：
-//!
-//! - 一轮最多执行 [`MAX_TOOL_CALLS`] 次工具调用。用满之后的请求不再带工具定义，模型只能作答；
-//! - 一轮最多请求模型 [`MAX_ROUNDS`] 次。不合法的调用（工具名不认识、参数不对）不占执行的额度，
-//!   但每刷一次都要多请求一轮——光靠执行的额度挡不住它，所以要另有轮数的上限。
+//! 工具循环持续到模型回答或用户中止。每次请求仍检查上下文和用户设置的预算。
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,10 +23,11 @@ use super::{
     preferences::{Preferences, Shared},
     query::{Tools, TurnContext},
     tools, ChatEvent, Executed, ProposalDecision, StoredMessage, ToolArguments, ToolOutcome,
-    ToolStatus, TurnInput, TurnOutcome, MAX_TOOL_CALLS,
+    ToolStatus, TurnInput, TurnOutcome,
 };
 use crate::{
     ai::{
+        budget,
         config::ProviderConfig,
         protocol::{
             AssistantContent, AssistantOutput, ChatMessage, ChatRequest, StreamEvent, ToolCall,
@@ -46,8 +43,6 @@ use crate::{
     vault::{ConnectionService, SettingsService},
 };
 
-/// 一轮最多请求模型这么多次：第一次、每次工具调用之后各一次，再用满执行的额度，就是它。
-pub const MAX_ROUNDS: u32 = MAX_TOOL_CALLS + 1;
 /// 用户一句话最长多少字符。
 pub(super) const MAX_USER_TEXT_CHARS: usize = 20_000;
 /// 前端传回来的"为什么没执行"最长多少字符。
@@ -61,8 +56,6 @@ const PROPOSAL_WAIT: Duration = Duration::from_secs(10 * 60);
 pub enum TurnStop {
     /// 模型说完了。
     Answered,
-    /// 请求的次数或工具调用的次数到了上限，模型还没说完就停了。
-    RoundLimit,
     /// 用户中止了这一轮。
     Cancelled,
 }
@@ -76,8 +69,6 @@ struct Turn {
     context: TurnContext,
     /// 渠道有没有启用原生工具调用。
     native: bool,
-    /// 已经执行了多少次工具调用。
-    used: u32,
 }
 
 /// 模型报上来的一个调用：编号、名字、参数原文（JSON 文本）。
@@ -131,35 +122,83 @@ fn not_executed(reason: String) -> Executed {
     }
 }
 
-/// 把之前的对话回放给模型：只带用户说的话和模型每一轮的最终回答，严格一问一答。
-///
-/// 工具调用与结果**不回放**——查出来的行只在它被查出来的那一轮发给模型，不随历史反复外发。
-/// 上一轮没有回答的（出错了、被中止了）用户消息也不带：协议要求一问一答交替。
+/// 仅回放当前会话已存的问答。没有最终答复的旧轮次也保留原问题，用中性标记补齐协议要求的角色交替。
+/// 不重发工具参数、行数据、过程说明或错误详情，也不把未完成的操作当作已经成功。
 fn replay(messages: &[StoredMessage]) -> Vec<ChatMessage> {
     let mut out = Vec::new();
-    let mut pending: Option<&str> = None;
-    for message in messages {
-        match message {
-            StoredMessage::User { text, .. } => pending = Some(text),
-            StoredMessage::Assistant {
-                kind: AnswerKind::Answer,
-                text,
-                ..
-            } => {
-                if let Some(question) = pending.take() {
-                    out.push(ChatMessage::User {
-                        content: question.to_string(),
-                    });
-                    out.push(ChatMessage::Assistant(AssistantContent {
-                        content: text.clone(),
-                        tool_calls: Vec::new(),
-                    }));
-                }
+    let mut history = messages.iter().peekable();
+    while let Some(message) = history.next() {
+        let StoredMessage::User { text, .. } = message else {
+            continue;
+        };
+        let mut answer = None;
+        let mut reads = 0;
+        while let Some(item) = history.next_if(|m| !matches!(m, StoredMessage::User { .. })) {
+            match item {
+                StoredMessage::Assistant {
+                    kind: AnswerKind::Answer,
+                    text,
+                    ..
+                } => answer = Some(text),
+                StoredMessage::Tool {
+                    name,
+                    status: ToolStatus::Done,
+                    ..
+                } if name == "run_readonly_sql" => reads += 1,
+                _ => {}
             }
-            _ => {}
         }
+        out.push(ChatMessage::User {
+            content: text.clone(),
+        });
+        out.push(ChatMessage::Assistant(AssistantContent {
+            content: answer.cloned().unwrap_or_else(|| {
+                format!("（历史记录：这轮对话未完成，没有最终答复。已完成 {reads} 次只读查询，结果未保留。写入状态需另行核实。）")
+            }),
+            tool_calls: Vec::new(),
+        }));
     }
     out
+}
+
+/// 问答历史总是成对出现，工具批次由一条助手消息及其所有结果组成（兼容模式下结果是 User）。
+/// 优先保留本轮原始问题和最新完整批次，避免长会话在历史裁剪之前撞上协议的消息数限制。
+fn trim_context(
+    messages: &mut Vec<ChatMessage>,
+    question: &mut usize,
+    available: u64,
+) -> (usize, usize) {
+    use crate::ai::protocol::{MAX_MESSAGES, MAX_REQUEST_BYTES};
+    // 每个估算 token 至多占 4 字节。单个批次仍过大时，交给渠道层按常规报告错误。
+    let capacity = available.min((MAX_REQUEST_BYTES / 4) as u64);
+    let mut cost = messages.iter().map(budget::estimate_message).sum::<u64>();
+    let mut first = 1;
+    while first < *question && (cost > capacity || messages.len() - (first - 1) > MAX_MESSAGES) {
+        cost -= budget::estimate_message(&messages[first])
+            + budget::estimate_message(&messages[first + 1]);
+        first += 2;
+    }
+    messages.drain(1..first);
+    *question -= first - 1;
+    let start = *question + 1;
+    let mut keep = start;
+    while cost > capacity || messages.len() - (keep - start) > MAX_MESSAGES {
+        let Some(next) = messages
+            .iter()
+            .enumerate()
+            .skip(keep + 1)
+            .find_map(|(i, m)| matches!(m, ChatMessage::Assistant(_)).then_some(i))
+        else {
+            break;
+        };
+        cost -= messages[keep..next]
+            .iter()
+            .map(budget::estimate_message)
+            .sum::<u64>();
+        keep = next;
+    }
+    messages.drain(start..keep);
+    ((first - 1) / 2, keep - start)
 }
 
 /// 审计库里的一条变更记录是不是这份提议的执行结果：同一个来源（AI）、同一条连接、同样的语句。
@@ -336,18 +375,17 @@ impl ChatService {
         if !locked(&self.running).insert(conversation_id.clone()) {
             return Err(invalid("这次对话正在回答中：请等它说完，或者先中止"));
         }
-        let mut turn = Turn {
+        let turn = Turn {
             id: uuid::Uuid::new_v4().to_string(),
             context: TurnContext {
                 conversation_id: conversation_id.clone(),
                 connection_id: input.connection_id.clone(),
             },
             native: provider.settings.tools,
-            used: 0,
         };
         locked(&self.stops).insert(turn.id.clone(), Arc::new(Notify::new()));
         let outcome = self
-            .run_turn(&mut turn, input, &provider, session, history, sink)
+            .run_turn(&turn, input, &provider, session, history, sink)
             .await;
         locked(&self.running).remove(&conversation_id);
         locked(&self.stops).remove(&turn.id);
@@ -357,7 +395,7 @@ impl ChatService {
 
     async fn run_turn(
         &self,
-        turn: &mut Turn,
+        turn: &Turn,
         input: &TurnInput,
         provider: &ProviderConfig,
         session: Arc<dyn crate::drivers::DbDriver>,
@@ -366,11 +404,7 @@ impl ChatService {
     ) -> Result<TurnOutcome, AppError> {
         let text = input.text.trim();
         let conversation_id = turn.context.conversation_id.clone();
-        let since = history
-            .messages(&conversation_id)?
-            .last()
-            .map(|message| message.id())
-            .unwrap_or(0);
+        let earlier = history.messages(&conversation_id)?;
         let user_message = history.append(&conversation_id, &NewMessage::User { text })?;
         sink(ChatEvent::Started {
             turn_id: turn.id.clone(),
@@ -378,7 +412,9 @@ impl ChatService {
             user_message_id: user_message.id(),
         });
         let result = self
-            .loop_turn(turn, input, text, provider, &session, &history, since, sink)
+            .loop_turn(
+                turn, input, text, provider, &session, &history, &earlier, sink,
+            )
             .await;
         match result {
             Ok(outcome) => Ok(outcome),
@@ -389,6 +425,10 @@ impl ChatService {
                 Err(err)
             }
         }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !locked(&self.running).is_empty()
     }
 
     fn is_cancelled(&self, turn_id: &str) -> bool {
@@ -459,13 +499,13 @@ impl ChatService {
     #[allow(clippy::too_many_arguments)]
     async fn loop_turn(
         &self,
-        turn: &mut Turn,
+        turn: &Turn,
         input: &TurnInput,
         text: &str,
         provider: &ProviderConfig,
         session: &Arc<dyn crate::drivers::DbDriver>,
         history: &ChatHistory,
-        since: i64,
+        earlier: &[StoredMessage],
         sink: EventSink<'_>,
     ) -> Result<TurnOutcome, AppError> {
         let conversation_id = turn.context.conversation_id.clone();
@@ -483,10 +523,11 @@ impl ChatService {
             &schema_context,
             &extra,
         );
-        let earlier = history.messages(&conversation_id)?;
+        let since = earlier.last().map(StoredMessage::id).unwrap_or(0);
         let mut messages: Vec<ChatMessage> = Vec::with_capacity(earlier.len() + 3);
         messages.push(ChatMessage::System { content: system });
-        messages.extend(replay(&earlier));
+        messages.extend(replay(earlier));
+        let mut question = messages.len();
         messages.push(ChatMessage::User {
             content: text.to_string(),
         });
@@ -501,17 +542,37 @@ impl ChatService {
         let mut usage = None;
         let mut warnings: Vec<String> = Vec::new();
 
-        for round in 1..=MAX_ROUNDS {
+        let capacity = budget::budget(
+            provider.settings.context_window,
+            provider.settings.max_output_tokens,
+        )?
+        .available;
+        let available = if turn.native {
+            capacity.saturating_sub(budget::estimate_tools(&definitions))
+        } else {
+            capacity
+        };
+        let mut dropped_turns = 0;
+        let mut dropped_tools = 0;
+        let mut round = 0u32;
+        loop {
+            round = round.saturating_add(1);
             if self.is_cancelled(&turn.id) {
                 stop = TurnStop::Cancelled;
                 break;
             }
             sink(ChatEvent::Round { round });
-            // 用满执行的额度之后不再带工具定义：模型只能作答
-            let offer = turn.native && turn.used < MAX_TOOL_CALLS;
+            let (turns, tools) = trim_context(&mut messages, &mut question, available);
+            dropped_turns += turns;
+            if tools > 0 && dropped_tools == 0 {
+                warnings.push(
+                    "本轮上下文较长，已省略较早的工具调用与结果，保留了原问题和最近的查询。".into(),
+                );
+            }
+            dropped_tools += tools;
             let request = ChatRequest {
                 messages: messages.clone(),
-                tools: if offer {
+                tools: if turn.native {
                     definitions.clone()
                 } else {
                     Vec::new()
@@ -538,6 +599,8 @@ impl ChatService {
             };
             let outcome = answered?;
             context = outcome.context;
+            context.dropped_turns += dropped_turns;
+            context.dropped_messages += dropped_turns * 2 + dropped_tools;
             usage = outcome.usage;
             if let Some(warning) = outcome.warning {
                 if !warnings.contains(&warning) {
@@ -586,33 +649,11 @@ impl ChatService {
                 }));
             }
             let mut results: Vec<(String, String)> = Vec::new();
-            let mut limit_hit = false;
             for call in &calls {
                 if self.is_cancelled(&turn.id) {
                     break;
                 }
-                // 额度已满（一批里超出的那些）：一个都不执行，照实记下来
-                if turn.used >= MAX_TOOL_CALLS {
-                    limit_hit = true;
-                    let reason = "本轮的工具调用次数已经用完，这次调用没有执行".to_string();
-                    sink(ChatEvent::ToolInvalid {
-                        call_id: clip(&call.id, 200),
-                        name: clip(&call.name, 100),
-                        reason: reason.clone(),
-                    });
-                    history.append(
-                        &conversation_id,
-                        &NewMessage::Tool {
-                            name: &call.name,
-                            arguments: None,
-                            status: ToolStatus::Refused,
-                            summary: &reason,
-                        },
-                    )?;
-                    continue;
-                }
-                turn.used += 1;
-                let executed = self.execute_call(&*turn, call, history, &mut *sink).await?;
+                let executed = self.execute_call(turn, call, history, &mut *sink).await?;
                 if turn.native {
                     messages.push(ChatMessage::Tool {
                         tool_call_id: call.id.clone(),
@@ -627,24 +668,9 @@ impl ChatService {
                 stop = TurnStop::Cancelled;
                 break;
             }
-            if limit_hit {
-                stop = TurnStop::RoundLimit;
-                break;
-            }
             if !turn.native {
                 messages.push(ChatMessage::User {
                     content: fallback::wrap_results(&results),
-                });
-            }
-            if round == MAX_ROUNDS {
-                stop = TurnStop::RoundLimit;
-                break;
-            }
-            if turn.native && turn.used >= MAX_TOOL_CALLS {
-                messages.push(ChatMessage::User {
-                    content: format!(
-                        "（系统）本轮的工具调用次数已经用完（{MAX_TOOL_CALLS} 次）。请根据已有的结果直接回答，不要再调用工具。"
-                    ),
                 });
             }
         }
@@ -654,16 +680,6 @@ impl ChatService {
                 &conversation_id,
                 &NewMessage::Notice {
                     text: "用户中止了这一轮",
-                },
-            )?;
-        } else if stop == TurnStop::RoundLimit {
-            history.append(
-                &conversation_id,
-                &NewMessage::Notice {
-                    text: &format!(
-                        "工具调用或请求的次数到了上限（最多 {MAX_TOOL_CALLS} 次工具调用、{MAX_ROUNDS} 次请求），\
-                         这一轮在模型说完之前停下"
-                    ),
                 },
             )?;
         }
@@ -1083,6 +1099,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_chats_preserve_the_question_and_whole_recent_batches() {
+        let user = |s: &str| ChatMessage::User {
+            content: s.to_owned(),
+        };
+        let assistant = || {
+            ChatMessage::Assistant(AssistantContent {
+                content: "分析".into(),
+                tool_calls: vec![],
+            })
+        };
+        let mut messages = vec![ChatMessage::System {
+            content: "规则".into(),
+        }];
+        for _ in 0..600 {
+            messages.extend([user("旧问题"), assistant()]);
+        }
+        let mut question = messages.len();
+        messages.extend([
+            user("当前问题"),
+            assistant(),
+            user("较早的结果"),
+            assistant(),
+            user("最新结果"),
+        ]);
+        let (turns, tools) = trim_context(&mut messages, &mut question, u64::MAX);
+        assert!(turns > 0 && tools == 0 && messages.len() <= 1000);
+        assert_eq!(messages[question], user("当前问题"));
+        let (_, tools) = trim_context(&mut messages, &mut question, 45);
+        assert_eq!(tools, 2);
+        assert_eq!(question, 1);
+        assert_eq!(
+            messages[1..],
+            [user("当前问题"), assistant(), user("最新结果")]
+        );
+    }
+
+    #[test]
     fn history_replays_as_strict_turns_of_question_and_final_answer() {
         let messages = vec![
             StoredMessage::User {
@@ -1110,7 +1163,7 @@ mod tests {
                 kind: AnswerKind::Answer,
                 created_at: 4,
             },
-            // 第二问没有得到回答（出错了）：不回放
+            // 第二问因错误中断，仍能继续追问
             StoredMessage::User {
                 id: 5,
                 text: "第二问".to_string(),
@@ -1144,6 +1197,11 @@ mod tests {
                     content: "第一答".to_string(),
                     tool_calls: Vec::new()
                 }),
+                ChatMessage::User { content: "第二问".to_string() },
+                ChatMessage::Assistant(AssistantContent {
+                    content: "（历史记录：这轮对话未完成，没有最终答复。已完成 0 次只读查询，结果未保留。写入状态需另行核实。）".to_string(),
+                    tool_calls: Vec::new(),
+                }),
                 ChatMessage::User {
                     content: "第三问".to_string()
                 },
@@ -1152,7 +1210,7 @@ mod tests {
                     tool_calls: Vec::new()
                 }),
             ],
-            "只回放问与最终回答；过程说明、工具记录、没有回答的问题都不带"
+            "中断时保留原问题，省略过程和错误详情"
         );
         assert!(replay(&[]).is_empty());
     }
@@ -1184,6 +1242,9 @@ mod tests {
                 created_at: 3,
             },
         ];
+        let partial = serde_json::to_string(&replay(&messages[..2])).unwrap();
+        assert!(partial.contains("看看") && partial.contains("已完成 1 次只读查询"));
+        assert!(!partial.contains(secret) && !partial.contains("SELECT note"));
         let text = serde_json::to_string(&replay(&messages)).unwrap();
         assert!(!text.contains(secret), "{text}");
         assert!(!text.contains("run_readonly_sql"), "{text}");

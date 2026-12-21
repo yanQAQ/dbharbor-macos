@@ -28,6 +28,16 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:; connect-src ipc: http://ipc.localhost; font-src 'self' data:"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBRjhBQjY5OTZENDlFQjEKUldTeG50U1dhYXY0T3RKelg5SGU1WHV2MS9sYUt4Y1pGdktoRWhBVDRKMWNmWXBIeERqSTl3bUoK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://yanqaq.github.io/dbharbor-macos/latest.json",
+        "https://github.com/yanQAQ/dbharbor-macos/releases/latest/download/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

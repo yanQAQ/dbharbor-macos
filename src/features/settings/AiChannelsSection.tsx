@@ -72,7 +72,9 @@ function UsagePanel({ provider }: { provider: ProviderView }) {
     <div className="flex flex-col gap-3 rounded-md border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950/40">
       <div data-testid={`provider-usage-${provider.id}`} className="flex flex-col gap-3">
         <UsageBar used={today.tokens} limit={today.tokenLimit}>
-          今日 tokens
+          {today.tokenLimit === null
+            ? "今日 tokens（仅统计，无每日 token 上限）"
+            : "今日 tokens / 自设上限"}
         </UsageBar>
         <div className="flex flex-wrap gap-x-5 text-xs leading-5 text-neutral-600 dark:text-neutral-300">
           <span>

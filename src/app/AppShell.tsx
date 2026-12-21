@@ -20,6 +20,7 @@ import { ipc } from "@/lib/ipc";
 import { applyTheme } from "@/lib/theme";
 import { useConnectionsStore } from "@/stores/connections";
 import { useConnectionFormStore } from "@/stores/connectionForm";
+import { checkOnStartup } from "@/stores/updates";
 import { useUiStore } from "@/stores/ui";
 import { useWorkspaceStore } from "@/stores/workspace";
 
@@ -41,6 +42,7 @@ function renderView(view: ViewId): ReactElement {
 }
 
 export function AppShell() {
+  useEffect(checkOnStartup, []);
   const view = useUiStore((state) => state.activeView);
   const helpOpen = useUiStore((state) => state.helpOpen);
   const formOpen = useConnectionFormStore((state) => state.isOpen);

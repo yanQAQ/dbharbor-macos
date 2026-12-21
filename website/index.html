@@ -79,7 +79,7 @@
             <a
               class="release"
               href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v{{version}}"
-              ><b>v{{version}}</b> 新增跨库联合查询 <svg><use href="#go" /></svg
+              ><b>v{{version}}</b> 支持应用内更新 <svg><use href="#go" /></svg
             ></a>
             <h1>为 Mac 打造的<br />数据库工作台<span>_</span></h1>
             <p>
@@ -182,7 +182,8 @@
             <button data-screen="ai-dark" aria-pressed="false">
               <b><span>04</span>自选 AI 模型</b
               ><span
-                >连接自己的模型服务或本地 Ollama。让 AI 帮忙查询和解释 SQL，写入提议由你确认。</span
+                >连接自己的模型服务或本地 Ollama。AI
+                能接着未完成的问题继续查询，写入提议由你确认。</span
               >
             </button>
           </div>
@@ -225,6 +226,25 @@
                 href="https://github.com/yanQAQ/dbharbor-macos/blob/main/docs/USER_MANUAL.md#13-首次打开"
                 >安装说明</a
               >。也可从源码构建。
+            </p>
+          </details>
+          <details>
+            <summary>
+              以后怎样更新客户端？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              v1.1.0 及更早版本请先手动安装一次。此后可点窗口右下角的版本号，或到「设置 →
+              关于」检查更新。
+              你也可以开启启动时检查。确认下载后，客户端会校验签名，安装完成后由你重新打开应用。
+            </p>
+          </details>
+          <details>
+            <summary>
+              AI 助手有每日次数限制吗？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              DBHarbor 没有固定的工具调用次数或每日 token 配额。设置里的今日用量默认只做统计。
+              长时间运行可能增加模型费用，你可以随时停止，或自行设置每日预算。模型服务商的限制仍然适用。
             </p>
           </details>
           <details>

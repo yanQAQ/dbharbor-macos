@@ -150,6 +150,10 @@ impl Drop for Registration<'_> {
     }
 }
 impl Jobs {
+    pub fn is_busy(&self) -> bool {
+        !self.0.lock().unwrap().is_empty()
+    }
+
     pub async fn run<T>(
         &self,
         id: Option<String>,

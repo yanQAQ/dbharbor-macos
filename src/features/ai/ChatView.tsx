@@ -16,7 +16,6 @@ import { IconButton } from "@/components/ui/IconButton";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { Input, Select, TextArea, Toggle } from "@/components/ui/controls";
 import { ensureConnected } from "@/features/editor/run";
-import { UsageBar } from "@/features/settings/AiChannelsSection";
 import { hostOf } from "@/features/settings/providers";
 import { ConfirmCard } from "@/features/safety/ConfirmCard";
 import { toastExecuted } from "@/features/safety/undo";
@@ -189,7 +188,6 @@ export function ChatView() {
   const sessionTurns = useChatStore((state) => state.sessionTurns);
   const running = useChatStore((state) => state.running);
   const awaiting = useChatStore((state) => state.awaiting);
-  const usage = useChatStore((state) => state.usage);
   const context = useChatStore((state) => state.context);
   const warning = useChatStore((state) => state.warning);
   const error = useChatStore((state) => state.error);
@@ -463,17 +461,15 @@ export function ChatView() {
           </div>
 
           <div className="ml-auto flex items-center gap-4">
-            {usage && (
-              <div className="w-48" data-chat-usage>
-                <UsageBar used={usage.tokens} limit={usage.tokenLimit}>
-                  今日 tokens
-                </UsageBar>
-              </div>
-            )}
             {context && context.availableTokens > 0 && (
-              <span className="text-xs text-neutral-500 dark:text-neutral-400" data-chat-context>
-                上次请求约 {context.estimatedInputTokens.toLocaleString("zh-CN")} / 可用{" "}
+              <span
+                className="text-xs text-neutral-500 dark:text-neutral-400"
+                title="上次请求的输入估算和单次输入容量。窗口不足时会先省略较早的对话，不影响本地记录。"
+                data-chat-context
+              >
+                单次上下文约 {context.estimatedInputTokens.toLocaleString("zh-CN")} /{" "}
                 {context.availableTokens.toLocaleString("zh-CN")} tokens
+                {context.droppedTurns > 0 && ` · 已省略较早的 ${context.droppedTurns} 轮`}
               </span>
             )}
             <Button

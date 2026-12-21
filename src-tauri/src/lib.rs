@@ -24,6 +24,7 @@ mod safety;
 mod schema;
 mod sql;
 mod state;
+mod updates;
 mod vault;
 
 pub fn run() {
@@ -31,6 +32,8 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::PendingUpdate::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             // 默认菜单里的"关闭窗口"占着 ⌘W，而 ⌘W 在这里是"关闭当前标签"，所以换成自己的菜单
@@ -69,6 +72,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            updates::check_update,
+            updates::install_update,
+            updates::open_releases,
             commands::jobs::job_progress,
             commands::jobs::job_cancel,
             commands::ai::provider_list,

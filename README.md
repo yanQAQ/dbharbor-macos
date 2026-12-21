@@ -4,7 +4,7 @@
 <p align="center">An open-source database client for macOS with cross-database joins, guarded writes and an optional AI assistant.</p>
 <p align="center">
   <a href="https://yanqaq.github.io/dbharbor-macos/">官网</a> ·
-  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.1.0">下载 v1.1.0</a> ·
+  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.1.1">下载 v1.1.1</a> ·
   <a href="https://yanqaq.github.io/dbharbor-macos/demo/">在线体验</a> ·
   <a href="docs/USER_MANUAL.md">使用手册</a> ·
   <a href="LICENSE">MIT</a>
@@ -17,9 +17,11 @@
 
 ## 在 Mac 上使用
 
-[下载 Apple Silicon 版 DMG](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.0/DBHarbor_1.1.0_aarch64.dmg) 和 [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.0/SHA256SUMS.txt)。在下载目录运行 `shasum -a 256 -c SHA256SUMS.txt`。确认文件来源和校验结果后，打开 DMG，将 DBHarbor 拖入「应用程序」。
+[下载 Apple Silicon 版 DMG](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.1/DBHarbor_1.1.1_aarch64.dmg) 和 [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.1/SHA256SUMS.txt)。在下载目录运行 `shasum -a 256 -c SHA256SUMS.txt`。确认文件来源和校验结果后，打开 DMG，将 DBHarbor 拖入「应用程序」。
 
 本版本仅使用本地签名，未经 Apple 公证，首次打开可能被 macOS 拦截。详见[安装说明](docs/USER_MANUAL.md#13-首次打开)。也可以先用浏览器里的模拟数据体验界面，请勿在演示中输入真实凭据。
+
+从旧版升级请先手动安装一次。v1.1.1 起，点右下角版本号即可检查更新。启动时检查默认关闭，下载和安装需手动确认。[更新说明](docs/USER_MANUAL.md#14-检查更新)
 
 ## 能做什么
 

@@ -1334,7 +1334,7 @@ export type ToolStatus = "done" | "refused" | "declined" | "failed";
 export type AnswerKind = "answer" | "note";
 
 /** ai::chat::TurnStop：一轮对话怎么结束的。 */
-export type TurnStop = "answered" | "round_limit" | "cancelled";
+export type TurnStop = "answered" | "cancelled";
 
 /** ai::chat::TableBrief：一张表或视图。 */
 export interface TableBrief {

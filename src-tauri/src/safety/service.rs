@@ -934,6 +934,13 @@ pub struct SafetyService {
 }
 
 impl SafetyService {
+    pub fn has_pending_proposals(&self) -> bool {
+        let now = now_millis();
+        unlocked(&self.pending)
+            .values()
+            .any(|item| item.proposal.expires_at > now)
+    }
+
     /// `data_dir` 是应用的数据目录：审计库是 `harbor.db`，快照放在 `snapshots/` 下面，
     /// 批量写入的暂存放在 `staging/` 下面。
     pub fn new(

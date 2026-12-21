@@ -1,8 +1,7 @@
 import { JobActivity } from "@/features/jobs/Activity";
 import { trackJob, newJobId, cancelJob } from "@/stores/jobs";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "@/components/ui/icons";
-import { useRefreshEffect } from "@/app/events";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
@@ -16,11 +15,10 @@ import type {
   DbObject,
   PageCursor,
   Proposal,
-  ResultSet,
   SortSpec,
   TableStructure,
 } from "@/lib/types";
-import { useLoader } from "@/lib/useLoader";
+import { useSessionQuery } from "@/lib/useSessionQuery";
 import {
   buildChangeset,
   pendingCount,
@@ -42,7 +40,9 @@ export function DataTab({
   tab,
   object,
   structure,
+  refreshing,
 }: {
+  refreshing: boolean;
   tab: WorkspaceTab;
   object: DbObject;
   structure: TableStructure;
@@ -51,17 +51,21 @@ export function DataTab({
   const table = object.name;
   const tableKey = tableKeyOf(connectionId, table);
 
-  const [countRows, setCountRows] = useState(false);
+  const saved = tab.cache.grids.get(table);
+  const [countRows, setCountRows] = useState(saved?.countRows ?? false);
   const [jobId, setJobId] = useState("");
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
-  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(saved?.pageSize ?? DEFAULT_PAGE_SIZE);
+  const [page, setPage] = useState(saved?.page ?? 0);
   /**
    * 顺序翻页时带上后端给出的游标（上一页末行 / 下一页首行），后端从边界行接着取，不必扫过前面的全部行；
    * 跳页、改排序、改筛选、改每页行数时清掉，回到按偏移量取。
    */
-  const [cursor, setCursor] = useState<PageCursor | null>(null);
-  const [sort, setSort] = useState<SortSpec | null>(null);
-  const [filters, setFilters] = useState<ColumnFilter[]>([]);
+  const [cursor, setCursor] = useState<PageCursor | null>(saved?.cursor ?? null);
+  const [sort, setSort] = useState<SortSpec | null>(saved?.sort ?? null);
+  const [filters, setFilters] = useState<ColumnFilter[]>(saved?.filters ?? []);
+  useLayoutEffect(() => {
+    tab.cache.grids.set(table, { countRows, pageSize, page, cursor, sort, filters });
+  }, [tab, table, countRows, pageSize, page, cursor, sort, filters]);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [proposing, setProposing] = useState(false);
   const [proposeError, setProposeError] = useState<string | null>(null);
@@ -71,14 +75,10 @@ export function DataTab({
   const pending = pendingCount(edits);
   const clear = usePendingStore((state) => state.clear);
 
-  const sortKey = sort ? `${sort.column}:${sort.desc}` : "";
-  const {
-    data: result,
-    error,
-    loading,
-    fresh,
-    reload,
-  } = useLoader<ResultSet>(
+  const queryKey = JSON.stringify([table, countRows, page, pageSize, sort, filters, cursor]);
+  const { data, error, loading, reload } = useSessionQuery(
+    tab.cache.rows,
+    queryKey,
     async (signal) => {
       const id = newJobId();
       setJobId(id);
@@ -99,9 +99,14 @@ export function DataTab({
         ),
       );
     },
-    `${connectionId}|${countRows}|${table}|${page}|${pageSize}|${sortKey}|${JSON.stringify(filters)}|${JSON.stringify(cursor)}`,
   );
-  useRefreshEffect(reload);
+  // 同一页写入后保留网格和视口，直到新值返回。等待期间禁用编辑，换页、出错或卸载即丢弃。
+  const [shown, setShown] = useState({ queryKey, data });
+  if (shown.queryKey !== queryKey || (!loading && shown.data !== data)) {
+    setShown({ queryKey, data });
+  }
+  const result = data ?? (loading && shown.queryKey === queryKey ? shown.data : null);
+  const fresh = data !== null && !loading;
 
   // 删掉一些行之后当前页可能已经越界，退回到最后一页（按偏移量跳过去）
   useEffect(() => {
@@ -142,11 +147,6 @@ export function DataTab({
   const total = result?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / pageSize));
 
-  const applied = () => {
-    clear(tableKey);
-    reload();
-  };
-
   // 把暂存的修改交给安全闸门评估：卡片上看到的就是将要执行的内容
   const propose = async () => {
     setProposing(true);
@@ -165,6 +165,20 @@ export function DataTab({
       {error && !result ? (
         <div className="p-4">
           <LoadError error={error} connectionId={connectionId} onRetry={reload} />
+          {(sort || filters.length > 0 || page > 0 || cursor) && (
+            <Button
+              size="sm"
+              className="mt-2"
+              onClick={() => {
+                setSort(null);
+                setFilters([]);
+                setCursor(null);
+                setPage(0);
+              }}
+            >
+              清除排序和筛选并回到首页
+            </Button>
+          )}
         </div>
       ) : !result ? (
         <div className="p-4">
@@ -196,12 +210,14 @@ export function DataTab({
               </div>
             )}
             <DataGrid
+              cache={tab.cache}
+              queryKey={queryKey}
               result={result}
               structure={structure}
               tableKey={tableKey}
               connectionId={connectionId}
               table={table}
-              editable={structure.editable && fresh && !loading}
+              editable={structure.editable && fresh && !refreshing}
               sort={sort}
               filters={filters}
               onSort={toggleSort}
@@ -321,7 +337,7 @@ export function DataTab({
           onDone={(report) => {
             setProposal(null);
             toastExecuted(connectionId, report, "已提交修改");
-            applied();
+            clear(tableKey);
           }}
         />
       )}

@@ -42,7 +42,7 @@ import { SSL_MODE_HINT, SSL_MODE_LABEL, needsCaFile } from "./summary";
 import { useConnectionFormStore } from "@/stores/connectionForm";
 import { useConnectionsStore } from "@/stores/connections";
 import { toast } from "@/stores/toast";
-import { useWorkspaceStore } from "@/stores/workspace";
+import { refreshSession, useWorkspaceStore } from "@/stores/workspace";
 
 type TestResult = { ok: true; report: TestReport } | { ok: false; message: string };
 
@@ -398,6 +398,7 @@ export function ConnectionForm() {
         try {
           await workspace.openTab(saved.id);
         } catch (err) {
+          refreshSession(saved.id);
           toast(`连接已保存，但重新连接失败：${errorMessage(err)}`, "error");
         }
       }

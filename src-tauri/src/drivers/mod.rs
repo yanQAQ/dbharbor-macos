@@ -67,6 +67,23 @@ impl SessionLimits {
     }
 }
 
+/// 画图只需列与关系，不读取默认值、索引定义和编辑定位信息。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramColumn {
+    pub name: String,
+    pub declared_type: String,
+    pub nullable: bool,
+    pub primary_key: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiagramTable {
+    pub columns: Vec<DiagramColumn>,
+    pub foreign_keys: Vec<ForeignKey>,
+}
+
+pub type DiagramTables = std::collections::HashMap<String, DiagramTable>;
+
 #[async_trait::async_trait]
 pub trait DbDriver: Send + Sync {
     /// 人类可读的引擎标识，例如 `SQLite 3.50.4`、`PostgreSQL 16.4`。
@@ -85,6 +102,9 @@ pub trait DbDriver: Send + Sync {
     }
 
     async fn table_structure(&self, table: &str) -> DriverResult<TableStructure>;
+
+    /// 已由对象清单筛选过的同一范围内的表，名称与对象树一致。
+    async fn diagram_tables(&self, names: &[String]) -> DriverResult<DiagramTables>;
 
     async fn object_ddl(&self, object: &DbObject) -> DriverResult<String>;
 

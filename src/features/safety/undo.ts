@@ -5,7 +5,7 @@ import type { ExecutionReport } from "@/lib/types";
 import { toast } from "@/stores/toast";
 import { useEditorStore } from "@/stores/editor";
 import { useUiStore } from "@/stores/ui";
-import { useWorkspaceStore } from "@/stores/workspace";
+import { refreshSession, useWorkspaceStore } from "@/stores/workspace";
 
 /**
  * 撤销这条连接上最近一次可以撤销的写操作（⇧⌘Z）。没有可撤销的时返回 null。
@@ -15,8 +15,8 @@ export async function undoLatest(connectionId: string): Promise<ExecutionReport 
   const last = await ipc.safetyLastUndoable(connectionId);
   if (!last) return null;
   const report = await ipc.safetyUndo(last.id);
-  // 打开着的表要按撤销后的数据重画
-  requestRefresh();
+  refreshSession(connectionId, true);
+  if (useUiStore.getState().activeView === "history") requestRefresh();
   return report;
 }
 
@@ -36,11 +36,13 @@ export async function undoAndToast(connectionId: string): Promise<void> {
  * 不是"这条连接上最近的一次"：同一个连接上后来可能又有别的写操作，撤最近的就不是用户指着的那次了。
  * 撤销能不能做由闸门判断（那一行后来被别处改过就报冲突，什么都不动）。撤成了返回 true。
  */
-export async function undoChange(changeId: string): Promise<boolean> {
+export async function undoChange(changeId: string, connectionId?: string | null): Promise<boolean> {
   try {
     const report = await ipc.safetyUndo(changeId);
-    // 打开着的表要按撤销后的数据重画
-    requestRefresh();
+    // 结果面板可能已切换连接，不能用当前连接猜测原始目标。
+    if (connectionId) refreshSession(connectionId, true);
+    else for (const tab of useWorkspaceStore.getState().tabs) tab.cache.rows.clear();
+    if (useUiStore.getState().activeView === "history") requestRefresh();
     undoneToast(report, () => void undoActiveConnection());
     return true;
   } catch (err) {

@@ -31,13 +31,13 @@ import {
   type SidePanelName,
   type SplitState,
 } from "@/stores/editor";
-import { useWorkspaceStore } from "@/stores/workspace";
+import { refreshSession, useWorkspaceStore } from "@/stores/workspace";
 import { EditorPane } from "./EditorPane";
 import { ExportDialog } from "./ExportDialog";
 import { JoinDialog } from "@/features/jobs/JoinDialog";
 import { BulkDialog } from "@/features/jobs/BulkDialog";
 import { execute, ensureConnected, partsFor } from "./run";
-import { useDefaultSchema, useSchema, invalidateSchema } from "./schema";
+import { useSchema } from "./schema";
 import { SaveFavoriteDialog, SaveSnippetDialog, SidePanel } from "./SidePanel";
 import type { SqlEditorHandle } from "./SqlEditor";
 import { isWrite, statementAt, type RunKind, type SqlDialectName } from "./shared";
@@ -94,11 +94,9 @@ export function EditorView() {
     : null;
   const connection = rawConnection && isSqlKind(rawConnection.kind) ? rawConnection : null;
   const sqlConnectionId = connection?.id ?? null;
-  const connected = sqlConnectionId
-    ? workspaceTabs.some((tab) => tab.connectionId === sqlConnectionId)
-    : false;
-  const schema = useSchema(sqlConnectionId, connected);
-  const defaultSchema = useDefaultSchema(sqlConnectionId, schema);
+  const session = workspaceTabs.find((tab) => tab.connectionId === sqlConnectionId);
+  const connected = !!session;
+  const { schema, defaultSchema } = useSchema(session);
 
   // 读草稿、读连接清单；离开编辑器或者窗口失焦时把没存的草稿立刻存掉
   useEffect(() => {
@@ -231,7 +229,7 @@ export function EditorView() {
     useCallback(() => {
       const store = useEditorStore.getState();
       const tab = store.tabs.find((candidate) => candidate.id === store.activeId);
-      if (tab?.connectionId) invalidateSchema(tab.connectionId);
+      if (tab?.connectionId) refreshSession(tab.connectionId);
     }, []),
   );
 
@@ -325,7 +323,7 @@ export function EditorView() {
                     onReady={onReady}
                     onRun={run}
                     onResultHeight={setResultHeight}
-                    onUndo={(changeId) => void undoChange(changeId)}
+                    onUndo={(changeId) => void undoChange(changeId, runs[tab.id]?.connectionId)}
                     onExport={(rows, connectionId) => setExporting({ rows, connectionId })}
                   />
                 ))}

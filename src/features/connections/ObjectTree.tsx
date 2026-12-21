@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
   HardDriveDownload,
@@ -19,10 +19,10 @@ import { cn } from "@/lib/cn";
 import { errorMessage } from "@/lib/error";
 import { ipc } from "@/lib/ipc";
 import type { DbObject, ManagedKind, Proposal } from "@/lib/types";
-import { useLoader } from "@/lib/useLoader";
+import { useScrollMemory, useSessionQuery } from "@/lib/useSessionQuery";
 import { toast } from "@/stores/toast";
 import { useConnectionsStore } from "@/stores/connections";
-import { useWorkspaceStore, type WorkspaceTab } from "@/stores/workspace";
+import { refreshSession, useWorkspaceStore, type WorkspaceTab } from "@/stores/workspace";
 import { BackupDialog } from "./BackupDialog";
 import { LoadError } from "./LoadError";
 import { CreateObjectDialog } from "./ObjectDialog";
@@ -45,14 +45,16 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
   const connectionKind = useConnectionsStore(
     (state) => state.connections.find((c) => c.id === connectionId)?.kind,
   );
-  const objects = useWorkspaceStore((state) => state.objects[connectionId]) ?? NO_OBJECTS;
   const setObjects = useWorkspaceStore((state) => state.setObjects);
   const selected = useWorkspaceStore((state) => state.selection[connectionId]);
   const select = useWorkspaceStore((state) => state.select);
   const pane = useWorkspaceStore((state) => state.pane[connectionId] ?? "object");
   const setPane = useWorkspaceStore((state) => state.setPane);
-  const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [query, setQuery] = useState(tab.cache.tree.query);
+  const [expanded, setExpanded] = useState(tab.cache.tree.expanded);
+  useLayoutEffect(() => {
+    tab.cache.tree = { query, expanded };
+  }, [tab, query, expanded]);
   const [createOpen, setCreateOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [createProposal, setCreateProposal] = useState<Proposal | null>(null);
@@ -60,36 +62,45 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
     null,
   );
 
-  const { data, error, loading, reload } = useLoader(
-    () => ipc.listObjects(connectionId),
-    `objects:${connectionId}`,
+  const { data, error, loading, reload } = useSessionQuery(
+    tab.cache.objects,
+    "objects",
+    async () => {
+      await tab.cache.invalidating;
+      return ipc.listObjects(connectionId, tab.cache.objects.revision);
+    },
+    tab.cache.previews
+      ? async () => {
+          const preview = await ipc.metadataPreview(connectionId, "objects");
+          return preview?.kind === "objects" ? preview.data : null;
+        }
+      : undefined,
   );
-  useRefreshEffect(reload);
-
-  // 对象清单缓存到工作区里，快速打开面板靠它来搜索
+  const objects = data ?? NO_OBJECTS;
+  const treeRef = useRef<HTMLDivElement>(null);
+  useScrollMemory(tab.cache, "tree", treeRef, !!data);
+  useRefreshEffect(() => refreshSession(connectionId));
   useEffect(() => {
-    if (data) setObjects(connectionId, data);
-  }, [data, connectionId, setObjects]);
+    if (data || error) setObjects(tab, objects);
+  }, [data, error, tab, objects, setObjects]);
 
   const { containers, routines } = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const matches = (object: DbObject) =>
       needle === "" || objectDisplayName(object).toLowerCase().includes(needle);
+    const childrenByTable = new Map<string, DbObject[]>();
+    for (const child of objects) {
+      if (!child.table || isContainer(child) || isRoutine(child)) continue;
+      const group = childrenByTable.get(child.table) ?? [];
+      group.push(child);
+      childrenByTable.set(child.table, group);
+    }
     const list = objects.filter(isContainer).flatMap((object) => {
-      const allChildren = objects.filter(
-        (candidate) =>
-          candidate.table === object.name && !isContainer(candidate) && !isRoutine(candidate),
-      );
+      const allChildren = childrenByTable.get(object.name) ?? NO_OBJECTS;
       const selfMatch = matches(object);
-      const matchingChildren = allChildren.filter(matches);
-      if (!selfMatch && matchingChildren.length === 0) return [];
-      return [
-        {
-          object,
-          children:
-            selfMatch && needle === "" ? allChildren : selfMatch ? allChildren : matchingChildren,
-        },
-      ];
+      const children = selfMatch ? allChildren : allChildren.filter(matches);
+      if (!selfMatch && children.length === 0) return [];
+      return [{ object, children }];
     });
     const routineList = objects.filter((object) => isRoutine(object) && matches(object));
     return { containers: list, routines: routineList };
@@ -133,6 +144,12 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 px-3 dark:border-neutral-800">
         <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">对象</span>
         <span className="text-[11px] text-neutral-400 tabular-nums">{topLevelCount}</span>
+        {data && loading && (
+          <LoaderCircle
+            className="h-3 w-3 animate-spin text-neutral-400"
+            aria-label="正在更新对象清单"
+          />
+        )}
         <div className="ml-auto flex items-center gap-0.5">
           <IconButton
             icon={LayoutDashboard}
@@ -167,7 +184,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
               data-backup-open
             />
           )}
-          <IconButton icon={RefreshCw} label="刷新（⌘R）" onClick={reload} />
+          <IconButton icon={RefreshCw} label="刷新（⌘R）" onClick={requestRefresh} />
         </div>
       </div>
 
@@ -194,7 +211,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
         </p>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div ref={treeRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {!data && loading && (
           <p className="flex items-center gap-2 px-2 text-xs text-neutral-500 dark:text-neutral-400">
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -334,7 +351,6 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
           onDone={(report) => {
             setCreateProposal(null);
             toastExecuted(connectionId, report, "已新建对象");
-            requestRefresh();
           }}
         />
       )}

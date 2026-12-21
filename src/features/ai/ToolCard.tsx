@@ -132,7 +132,9 @@ export function ToolCard({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => void undoChange(outcome.changeId).then((ok) => ok && setUndone(true))}
+            onClick={() =>
+              void undoChange(outcome.changeId, connectionId).then((ok) => ok && setUndone(true))
+            }
             data-tool-undo
           >
             撤销

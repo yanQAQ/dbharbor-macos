@@ -34,6 +34,7 @@ import type {
   ConnectionInput,
   ConnectionSafetyThresholds,
   ConnectionStatus,
+  MetadataPreview,
   DbCell,
   DbObject,
   EditorDraft,
@@ -1808,6 +1809,13 @@ export function createMockApi(): IpcApi {
   const databases = new Map<string, MockDatabase>();
   const connections: ConnectionConfig[] = [];
   const sessions = new Map<string, ConnectionStatus>();
+  // 浏览器只在当前预览实例中模拟磁盘，示例数据不会真正持久化。
+  let cacheEnabled = false;
+  const metadataPreviews = new Map<string, MetadataPreview>();
+  const forgetPreview = (id: string) => {
+    metadataPreviews.delete("objects:" + id);
+    metadataPreviews.delete("diagram:" + id);
+  };
   let nextId = 1;
   /** 全局安全阈值，以及每个连接的覆盖（连接 id → 覆盖）。 */
   let thresholds: SafetyThresholds = { ...DEFAULT_SAFETY_THRESHOLDS };
@@ -3049,7 +3057,31 @@ export function createMockApi(): IpcApi {
     ...backupMock,
     ...chat,
     ...copyMock,
-    ...erMock,
+    metadataCache: async (action) => {
+      if (action === "enable") cacheEnabled = true;
+      if (action === "disable") cacheEnabled = false;
+      if (action === "clear" || action === "disable") metadataPreviews.clear();
+      return {
+        enabled: cacheEnabled,
+        entries: metadataPreviews.size,
+        bytes: [...metadataPreviews.values()].reduce(
+          (n, p) => n + new TextEncoder().encode(JSON.stringify(p.data)).length,
+          0,
+        ),
+      };
+    },
+    metadataPreview: async (id, kind) => {
+      sessionOf(id);
+      return metadataPreviews.get(kind + ":" + id) ?? null;
+    },
+    metadataForget: async (id) => forgetPreview(id),
+    erDiagram: async (id, scope, filter, revision) => {
+      const data = await erMock.erDiagram(id, scope, filter);
+      if (cacheEnabled && revision !== undefined && scope === null && filter === null) {
+        metadataPreviews.set("diagram:" + id, { kind: "diagram", data });
+      }
+      return data;
+    },
     ...generateMock,
     ...importMock,
     ...mongoMock,
@@ -3106,6 +3138,7 @@ export function createMockApi(): IpcApi {
         if (index < 0) fail("not_found", `找不到连接「${input.id}」`);
         const existing = connections[index] as ConnectionConfig;
         // 目标或只读设置变了，旧会话就不再对应现在的配置
+        if (targetKey(existing) !== targetKey(input) || secrets) forgetPreview(existing.id);
         if (targetKey(existing) !== targetKey(input)) closeSession(existing.id);
         config = {
           ...input,
@@ -3141,6 +3174,7 @@ export function createMockApi(): IpcApi {
       const index = connections.findIndex((candidate) => candidate.id === id);
       if (index < 0) fail("not_found", `找不到连接「${id}」`);
       connections.splice(index, 1);
+      forgetPreview(id);
       closeSession(id);
     },
     testConnection: async (input): Promise<TestReport> => {
@@ -3176,6 +3210,7 @@ export function createMockApi(): IpcApi {
         fail("not_found", `找不到连接「${id}」`);
       if (connection.kind !== "redis" && connection.kind !== "mongo") databaseOf(connection);
       const status: ConnectionStatus = {
+        metadataCache: cacheEnabled && connection.kind !== "redis" && connection.kind !== "mongo",
         engine: MOCK_ENGINES[connection.kind],
         readOnly: connection.readOnly,
       };
@@ -3186,13 +3221,16 @@ export function createMockApi(): IpcApi {
       closeSession(id);
     },
 
-    listObjects: async (id) => {
+    listObjects: async (id, revision) => {
       await delay();
       const { db } = sessionOf(id);
-      return [
+      const data = [
         ...db.objects.map((object): DbObject => ({ kind: object.kind, name: object.name })),
         ...db.extras.map((extra) => ({ ...extra })),
       ];
+      if (cacheEnabled && revision !== undefined)
+        metadataPreviews.set("objects:" + id, { kind: "objects", data });
+      return data;
     },
     tableStructure: async (id, table) => {
       await delay();

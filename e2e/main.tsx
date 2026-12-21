@@ -2803,6 +2803,54 @@ async function runErDiagramScenario(
       none.height === 0,
     `${JSON.stringify(onReadOnly.tables.map((table) => table.name))} ${scoped} ${JSON.stringify([none.tables.length, none.width])}`,
   );
+  // 在隔离的应用目录中验证桌面端真实 IPC，预览必须经过已连接会话校验。
+  const beforeCache = await ipc.metadataCache("status");
+  check(
+    "结构缓存默认关闭",
+    !beforeCache.enabled && !beforeCache.entries,
+    JSON.stringify(beforeCache),
+  );
+  try {
+    await ipc.metadataCache("enable");
+    const objects = await ipc.listObjects(readOnly.id, 0);
+    const complete = await ipc.erDiagram(readOnly.id, null, null, 0);
+    await ipc.erDiagram(readOnly.id, null, "orders", 0);
+    await ipc.disconnectDatabase(readOnly.id);
+    const disconnected = await expectError("not_connected", () =>
+      ipc.metadataPreview(readOnly.id, "objects"),
+    );
+    const reopened = await ipc.connectDatabase(readOnly.id);
+    const cached = await ipc.metadataPreview(readOnly.id, "objects");
+    const graph = await ipc.metadataPreview(readOnly.id, "diagram");
+    check(
+      "重连后只预览该连接的对象和未筛选的默认图",
+      disconnected === "" &&
+        reopened.metadataCache === true &&
+        cached?.kind === "objects" &&
+        JSON.stringify(cached.data) === JSON.stringify(objects) &&
+        graph?.kind === "diagram" &&
+        JSON.stringify(graph.data) === JSON.stringify(complete) &&
+        (await ipc.metadataPreview(id, "diagram")) === null,
+      JSON.stringify(await ipc.metadataCache("status")),
+    );
+    await ipc.metadataForget(readOnly.id);
+    check(
+      "按连接清除本机预览",
+      (await ipc.metadataPreview(readOnly.id, "objects")) === null &&
+        (await ipc.metadataPreview(readOnly.id, "diagram")) === null,
+      readOnly.id,
+    );
+    await ipc.listObjects(readOnly.id, 1);
+    const cleared = await ipc.metadataCache("clear");
+    check(
+      "清空本机缓存后保持启用",
+      cleared.enabled && cleared.entries === 0 && cleared.bytes === 0,
+      JSON.stringify(cleared),
+    );
+  } finally {
+    await ipc.metadataCache("disable");
+  }
+
   const historyAfter = (await ipc.safetyHistory(null)).length;
   check(
     "ER 图：画过之后变更历史一条都没多",

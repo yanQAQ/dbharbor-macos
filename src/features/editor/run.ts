@@ -23,7 +23,6 @@ import { useConnectionsStore } from "@/stores/connections";
 import { useEditorStore, type Run, type SplitState, type StatementRun } from "@/stores/editor";
 import { toast } from "@/stores/toast";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { invalidateSchema } from "./schema";
 import { isWrite, statementAt, type RunKind } from "./shared";
 import { freshSplit } from "./split";
 
@@ -173,8 +172,6 @@ async function runStatement(
       statement.status = "done";
       statement.report = decision;
       elapsed = await executionTime(decision.changeId, elapsed);
-      // 写语句执行过了：表结构可能变了，补全用的结构要重新取
-      invalidateSchema(connectionId);
     } else {
       // 用户放弃了这次写操作：停在这里
       statement.status = "cancelled";

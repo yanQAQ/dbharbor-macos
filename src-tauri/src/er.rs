@@ -1,16 +1,16 @@
 //! ER 图：一个范围里的表、表之间的外键关系，以及自动布局。
 //!
-//! 只读。表、列、外键都取自现有的内省（`list_objects`、`table_structure`）：这里不拼 SQL、不执行任何语句、
+//! 只读。表、列、外键都取自现有的内省（`list_objects`、`diagram_tables`）：这里不拼 SQL、不执行任何语句、
 //! 不碰用户提供的文字。布局是纯函数，同一份输入永远得到同一张图。
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    drivers::{DbDriver, DbObject, Dialect, ObjectKind, TableColumn, TableStructure},
+    drivers::{DbDriver, DbObject, DiagramColumn, DiagramTable, Dialect, ObjectKind},
     error::{AppError, ErrorCode},
 };
 
-/// 一张图最多画多少张表。超过了直接拒绝：表再多图就看不清了，取结构也要一张一张地取。
+/// 一张图最多画多少张表。超过了直接拒绝：表再多图就看不清了。
 const MAX_TABLES: usize = 200;
 /// 一张表在图上最多列出多少列。外键用到的列一定列出来（给它们让位的是排在后面的普通列），其余的只报个数。
 const MAX_COLUMNS: usize = 16;
@@ -157,6 +157,15 @@ pub async fn diagram(
     scope: Option<&str>,
     filter: Option<&str>,
 ) -> Result<ErDiagram, AppError> {
+    diagram_from_catalog(driver, scope, filter, None).await
+}
+
+pub async fn diagram_from_catalog(
+    driver: &dyn DbDriver,
+    scope: Option<&str>,
+    filter: Option<&str>,
+    catalog: Option<(&crate::metadata::Catalog, u32)>,
+) -> Result<ErDiagram, AppError> {
     let filter = filter.map(str::trim).filter(|text| !text.is_empty());
     if filter.is_some_and(|text| text.chars().count() > MAX_FILTER) {
         return Err(AppError::new(
@@ -164,14 +173,27 @@ pub async fn diagram(
             format!("筛选文字最多 {MAX_FILTER} 个字符"),
         ));
     }
-    let objects = driver.list_objects().await?;
+    let objects = match catalog {
+        Some((catalog, revision)) => catalog.objects(driver, revision).await?,
+        None => std::sync::Arc::new(driver.list_objects().await?),
+    };
     // SQLite 没有库 / 模式这一层；PostgreSQL 是模式，MySQL / MariaDB 是库
     let scopes = scopes_of(&objects, driver.dialect() != Dialect::Sqlite);
     let scope = pick_scope(driver, &scopes, scope).await?;
     let names = select(&objects, scope.as_deref(), filter)?;
     let mut tables = Vec::with_capacity(names.len());
-    for name in &names {
-        tables.push((name.clone(), driver.table_structure(name).await?));
+    if !names.is_empty() {
+        let mut loaded = driver.diagram_tables(&names).await?;
+        // 保持原来的布局顺序。枚举之后表被删掉或失去权限时不能默默画一张残缺的图。
+        for name in names {
+            let table = loaded.remove(&name).ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    format!("无法读取「{name}」的结构，请刷新后重试"),
+                )
+            })?;
+            tables.push((name, table));
+        }
     }
     Ok(build(scope, filter.map(str::to_string), scopes, tables))
 }
@@ -256,7 +278,7 @@ fn find_table(names: &[String], reference: &str) -> Option<usize> {
 
 /// 列在一张表里的下标：先按原名找，再不分大小写找（SQLite 的列名不分大小写，外键里写的不一定是建表时的
 /// 写法）。不分大小写找到的不止一列时不算找到——分不出是哪一列。
-fn find_column(columns: &[TableColumn], name: &str) -> Option<usize> {
+fn find_column(columns: &[DiagramColumn], name: &str) -> Option<usize> {
     columns
         .iter()
         .position(|column| column.name == name)
@@ -272,7 +294,7 @@ fn find_column(columns: &[TableColumn], name: &str) -> Option<usize> {
 }
 
 /// 没有写出被引用列的外键，指向对方的主键：主键只有一列时就是那一列。
-fn sole_primary_key(structure: &TableStructure) -> Option<usize> {
+fn sole_primary_key(structure: &DiagramTable) -> Option<usize> {
     let mut keys = structure
         .columns
         .iter()
@@ -301,7 +323,7 @@ fn build(
     scope: Option<String>,
     filter: Option<String>,
     scopes: Vec<String>,
-    tables: Vec<(String, TableStructure)>,
+    tables: Vec<(String, DiagramTable)>,
 ) -> ErDiagram {
     let names: Vec<String> = tables.iter().map(|(name, _)| name.clone()).collect();
     let mut notes: Vec<String> = Vec::new();
@@ -687,18 +709,14 @@ fn layout(tables: &mut [ErTable], edges: &[ErEdge]) -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::{ForeignKey, TableColumn};
+    use crate::drivers::ForeignKey;
 
-    fn column(name: &str, primary_key: bool) -> TableColumn {
-        TableColumn {
+    fn column(name: &str, primary_key: bool) -> DiagramColumn {
+        DiagramColumn {
             name: name.to_string(),
             declared_type: if primary_key { "INTEGER" } else { "TEXT" }.to_string(),
             nullable: !primary_key,
             primary_key,
-            primary_key_position: i64::from(primary_key),
-            default_value: None,
-            generated: false,
-            extras: None,
         }
     }
 
@@ -711,24 +729,19 @@ mod tests {
     }
 
     /// 一张表：`id` 是主键。
-    fn table(names: &[&str], keys: &[ForeignKey]) -> TableStructure {
-        TableStructure {
-            kind: ObjectKind::Table,
+    fn table(names: &[&str], keys: &[ForeignKey]) -> DiagramTable {
+        DiagramTable {
             columns: names
                 .iter()
                 .map(|name| column(name, *name == "id"))
                 .collect(),
-            indexes: Vec::new(),
             foreign_keys: keys.to_vec(),
-            key_columns: None,
-            editable: true,
-            autoincrement: false,
         }
     }
 
     /// 一个范围里的 `customers`（父表）、`orders`（引用 customers）、`audit_log`（引用 orders）、
     /// `tags`（孤立的），按名字排好。
-    fn shop() -> Vec<(String, TableStructure)> {
+    fn shop() -> Vec<(String, DiagramTable)> {
         vec![
             (
                 "public.audit_log".to_string(),
@@ -928,7 +941,7 @@ mod tests {
 
     #[test]
     fn isolated_tables_alone_form_a_roughly_square_block() {
-        let tables: Vec<(String, TableStructure)> = (0..7)
+        let tables: Vec<(String, DiagramTable)> = (0..7)
             .map(|index| (format!("t{index}"), table(&["id", "a", "b", "c"], &[])))
             .collect();
         let diagram = build(None, None, Vec::new(), tables);
@@ -964,7 +977,7 @@ mod tests {
         let mut names: Vec<&str> = vec!["id"];
         names.extend((0..28).map(|_| "filler"));
         names.extend(["parent_id", "code"]);
-        let structure = TableStructure {
+        let structure = DiagramTable {
             foreign_keys: vec![key("parent_id", "public.nodes", Some("code"))],
             ..table(&names, &[])
         };
@@ -999,7 +1012,7 @@ mod tests {
     #[test]
     fn a_table_without_columns_still_gets_a_row() {
         // SQLite 允许建没有列的表：盒子里留一行，界面上写"（没有列）"
-        let empty = TableStructure {
+        let empty = DiagramTable {
             columns: Vec::new(),
             ..table(&[], &[])
         };
@@ -1142,7 +1155,7 @@ mod tests {
 
     #[test]
     fn a_foreign_key_without_a_column_name_on_a_composite_key_attaches_to_the_header() {
-        let members = TableStructure {
+        let members = DiagramTable {
             columns: vec![column("team_id", true), column("user_id", true)],
             ..table(&[], &[])
         };
@@ -1313,6 +1326,7 @@ mod tests {
     use crate::drivers::{
         endpoint::SslMode,
         fixture::DbFixture,
+        mssql::MssqlDriver,
         mysql::MysqlDriver,
         postgres::PostgresDriver,
         sqlite::{OpenMode, SqliteDriver},
@@ -1341,7 +1355,126 @@ mod tests {
             .join(", ")
     }
 
-    /// 三种引擎各自的结果都要满足的断言。`within` 是表名里都带着的一段（夹具的库是大家共用的，
+    fn projection(full: crate::drivers::TableStructure) -> DiagramTable {
+        DiagramTable {
+            columns: full
+                .columns
+                .into_iter()
+                .map(|col| DiagramColumn {
+                    name: col.name,
+                    declared_type: col.declared_type,
+                    primary_key: col.primary_key,
+                    nullable: col.nullable,
+                })
+                .collect(),
+            foreign_keys: full.foreign_keys,
+        }
+    }
+
+    /// 本地夹具中对比完整的 ER 图生成过程，不含前端绘制。耗时只记录，不作 CI 门槛。
+    #[tokio::test]
+    #[ignore = "需要 PostgreSQL 夹具，按需运行性能对照"]
+    async fn benchmark_postgres_er_100_tables() {
+        use std::time::Instant;
+        let fixture = DbFixture::postgres().expect("需要 PostgreSQL 夹具");
+        let fixture = &fixture;
+        let connect = |read_only| async move {
+            PostgresDriver::connect_for_test(
+                &fixture.target(SslMode::Disabled),
+                &fixture.secrets(),
+                read_only,
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap()
+        };
+        let setup = connect(false).await;
+        let schema = format!("bench_er_{}", er_tag());
+        let mut sql = format!("CREATE SCHEMA {schema};");
+        for i in 0..100 {
+            let fk = if i == 0 {
+                String::new()
+            } else {
+                format!(" REFERENCES {schema}.t{}(id)", (i - 1) / 4)
+            };
+            sql.push_str(&format!(
+                "CREATE TABLE {schema}.t{i} (id INT PRIMARY KEY, label TEXT, parent_id INT{fk});"
+            ));
+        }
+        setup.raw_sql(&sql).await.unwrap();
+        let reader = connect(true).await;
+        let mut serial = Vec::new();
+        let mut batch = Vec::new();
+        for _ in 0..3 {
+            let start = Instant::now();
+            let objects = reader.list_objects().await.unwrap();
+            let scopes = scopes_of(&objects, true);
+            let names = select(&objects, Some(&schema), None).unwrap();
+            let mut tables = Vec::new();
+            for name in names {
+                let full = reader.table_structure(&name).await.unwrap();
+                tables.push((name, projection(full)));
+            }
+            let before = build(Some(schema.clone()), None, scopes, tables);
+            serial.push(start.elapsed());
+            let start = Instant::now();
+            let after = draw(&reader, Some(&schema), None).await.unwrap();
+            batch.push(start.elapsed());
+            assert_eq!(before, after);
+            assert_eq!((after.tables.len(), after.edges.len()), (100, 99));
+        }
+        setup
+            .raw_sql(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
+        eprintln!("逐表读取 {serial:?}，批量读取 {batch:?}");
+    }
+
+    /// 用结构页的完整内省作为对照，校验批量读取的列顺序、类型、主键、复合外键及方向。
+    async fn check_batch(driver: &dyn DbDriver, names: &[String]) {
+        let mut batch = driver.diagram_tables(names).await.unwrap();
+        for name in names {
+            let full = driver.table_structure(name).await.unwrap();
+            let expected = projection(full);
+            assert_eq!(batch.remove(name), Some(expected), "{name}");
+        }
+        assert!(batch.is_empty());
+    }
+
+    #[tokio::test]
+    async fn sql_server_batch_preserves_composite_keys_and_column_types() {
+        let Some(fixture) = DbFixture::mssql() else {
+            return;
+        };
+        let target = fixture.target(SslMode::Disabled);
+        let setup = MssqlDriver::connect(&target, &fixture.secrets(), false)
+            .await
+            .unwrap();
+        let prefix = format!("er_{}", er_tag());
+        let parent = format!("dbo.{prefix}_parent");
+        let child = format!("dbo.{prefix}_child");
+        setup
+            .raw_sql(&format!(
+                "CREATE TABLE {parent} (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (b,a));
+             CREATE TABLE {child} (x INT, y INT, title NVARCHAR(50), amount DECIMAL(12,3),
+                 FOREIGN KEY (x,y) REFERENCES {parent}(b,a));"
+            ))
+            .await
+            .unwrap();
+        let reader = MssqlDriver::connect(&target, &fixture.secrets(), true)
+            .await
+            .unwrap();
+        check_batch(&reader, &[parent.clone(), child.clone()]).await;
+        let graph = draw(&reader, Some("dbo"), Some(&prefix)).await.unwrap();
+        setup
+            .raw_sql(&format!("DROP TABLE {child}; DROP TABLE {parent}"))
+            .await
+            .unwrap();
+        assert_eq!(graph.tables.len(), 2);
+        assert_eq!(graph.edges.len(), 2);
+    }
+
+    /// 各引擎的结果都要满足的断言。`within` 是表名里都带着的一段（夹具的库是大家共用的，
     /// 前后比对结构时只看这些表）；`labels` 是图上应该有的短名字；
     /// `dangling` 是那处指向图外的外键（外键所在的列，被引用的表在对象树里的名字）。
     async fn assert_diagram(
@@ -1377,6 +1510,12 @@ mod tests {
         let before = snapshot().await;
         let diagram = draw(driver, scope, filter).await.unwrap();
         assert_eq!(before, snapshot().await, "画图前后结构逐字相同");
+        let names: Vec<_> = diagram
+            .tables
+            .iter()
+            .map(|table| table.name.clone())
+            .collect();
+        check_batch(driver, &names).await;
 
         let mut drawn: Vec<String> = diagram
             .tables
@@ -1554,7 +1693,10 @@ mod tests {
         }
 
         // ---- MySQL / MariaDB：库是范围；夹具的库是大家共用的，用筛选只留这次建的表 ----
-        if let Some(fixture) = DbFixture::mysql() {
+        for fixture in [DbFixture::mysql(), DbFixture::mariadb()]
+            .into_iter()
+            .flatten()
+        {
             let probe = MysqlDriver::connect_for_test(
                 &fixture.target(SslMode::Disabled),
                 &fixture.secrets(),

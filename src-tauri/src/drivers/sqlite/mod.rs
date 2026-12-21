@@ -368,6 +368,12 @@ impl DbDriver for SqliteDriver {
         .await
     }
 
+    async fn diagram_tables(&self, names: &[String]) -> DriverResult<super::DiagramTables> {
+        let names = names.to_vec();
+        self.read(move |conn| schema::diagram_tables(conn, &names))
+            .await
+    }
+
     async fn object_ddl(&self, object: &DbObject) -> DriverResult<String> {
         let object = object.clone();
         self.read(move |conn| schema::object_ddl(conn, &object))

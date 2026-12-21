@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 
 use crate::{
     drivers::{
-        quote_ident, DbObject, DriverResult, ForeignKey, ObjectKind, SchemaEntry, TableColumn,
-        TableIndex, TableStructure,
+        quote_ident, DbObject, DiagramColumn, DiagramTables, DriverResult, ForeignKey, ObjectKind,
+        SchemaEntry, TableColumn, TableIndex, TableStructure,
     },
     error::{AppError, ErrorCode},
 };
@@ -31,6 +31,53 @@ fn kind_of(table_list_type: &str) -> ObjectKind {
         "view" => ObjectKind::View,
         _ => ObjectKind::Table,
     }
+}
+
+pub(crate) fn diagram_tables(conn: &Connection, names: &[String]) -> DriverResult<DiagramTables> {
+    let mut tables = DiagramTables::new();
+    let selected =
+        serde_json::to_string(names).map_err(|err| AppError::internal(err.to_string()))?;
+    let mut read = || -> rusqlite::Result<()> {
+        let mut columns = conn.prepare(
+            r#"SELECT t.name, p.name, p.type, p."notnull", p.pk
+               FROM json_each(?1) j JOIN pragma_table_list t ON t.name = j.value
+               CROSS JOIN pragma_table_xinfo(t.name, 'main') p
+               WHERE t.schema = 'main' AND t.type IN ('table','virtual') AND p.hidden <> 1
+               ORDER BY t.name, p.cid"#,
+        )?;
+        let mut rows = columns.query([&selected])?;
+        while let Some(row) = rows.next()? {
+            let primary_key = row.get::<_, i64>(4)? > 0;
+            tables
+                .entry(row.get(0)?)
+                .or_default()
+                .columns
+                .push(DiagramColumn {
+                    name: row.get(1)?,
+                    declared_type: row.get::<_, String>(2)?.trim().to_string(),
+                    nullable: !primary_key && !row.get::<_, bool>(3)?,
+                    primary_key,
+                });
+        }
+        let mut keys = conn.prepare(
+            r#"SELECT j.value, f."from", f."table", f."to"
+               FROM json_each(?1) j CROSS JOIN pragma_foreign_key_list(j.value, 'main') f
+               ORDER BY j.value, f.id DESC, f.seq"#,
+        )?;
+        let mut rows = keys.query([&selected])?;
+        while let Some(row) = rows.next()? {
+            if let Some(table) = tables.get_mut(&row.get::<_, String>(0)?) {
+                table.foreign_keys.push(ForeignKey {
+                    column: row.get(1)?,
+                    references_table: row.get(2)?,
+                    references_column: row.get(3)?,
+                });
+            }
+        }
+        Ok(())
+    };
+    read().map_err(sqlite_error("读取 ER 图结构失败"))?;
+    Ok(tables)
 }
 
 pub(crate) fn list_objects(conn: &Connection) -> DriverResult<Vec<DbObject>> {

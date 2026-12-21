@@ -7,18 +7,49 @@ use tauri::State;
 
 use crate::{
     drivers::{DbObject, ResultSet, TableQuery, TableStructure},
-    er::{diagram, ErDiagram},
+    er::{diagram, diagram_from_catalog, ErDiagram},
     error::AppError,
+    metadata::{Action, Preview, PreviewKind, Usage},
     schema::{compare, DiffSide, SchemaDiff},
     state::AppState,
 };
+
+#[tauri::command(async)]
+pub fn metadata_cache(state: State<'_, AppState>, action: Action) -> Result<Usage, AppError> {
+    state.connections().metadata.manage(action)
+}
+
+#[tauri::command(async)]
+pub fn metadata_forget(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
+    state.connections().metadata.forget(&id)
+}
+
+#[tauri::command(async)]
+pub fn metadata_preview(
+    state: State<'_, AppState>,
+    id: String,
+    kind: PreviewKind,
+) -> Result<Option<Preview>, AppError> {
+    let (_, catalog) = state.connections().workspace(&id)?;
+    Ok(state.connections().metadata.preview(&id, &catalog, kind))
+}
 
 #[tauri::command]
 pub async fn list_objects(
     state: State<'_, AppState>,
     id: String,
+    revision: Option<u32>,
 ) -> Result<Vec<DbObject>, AppError> {
-    state.connections().session(&id)?.list_objects().await
+    let connections = state.connections();
+    let Some(revision) = revision else {
+        return connections.session(&id)?.list_objects().await;
+    };
+    let store = &connections.metadata;
+    let ticket = store.ticket();
+    let (driver, catalog) = connections.workspace(&id)?;
+    let result = catalog.objects(&*driver, revision).await?;
+    store.save_objects(ticket, &id, &catalog, &result);
+    Ok((*result).clone())
 }
 
 #[tauri::command]
@@ -64,13 +95,31 @@ pub async fn er_diagram(
     id: String,
     scope: Option<String>,
     filter: Option<String>,
+    revision: Option<u32>,
 ) -> Result<ErDiagram, AppError> {
-    diagram(
-        &*state.connections().session(&id)?,
+    let connections = state.connections();
+    let Some(revision) = revision else {
+        return diagram(
+            &*connections.session(&id)?,
+            scope.as_deref(),
+            filter.as_deref(),
+        )
+        .await;
+    };
+    let store = &connections.metadata;
+    let ticket = store.ticket();
+    let (driver, catalog) = connections.workspace(&id)?;
+    let result = diagram_from_catalog(
+        &*driver,
         scope.as_deref(),
         filter.as_deref(),
+        Some((&catalog, revision)),
     )
-    .await
+    .await?;
+    if scope.is_none() && filter.is_none() {
+        store.save_diagram(ticket, &id, &catalog, &result);
+    }
+    Ok(result)
 }
 
 #[tauri::command]

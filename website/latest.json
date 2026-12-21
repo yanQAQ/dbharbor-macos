@@ -1,11 +1,11 @@
 {
-  "version": "1.1.1",
-  "notes": "新增应用内签名更新，修复 MySQL 5.6 和 AnalyticDB 表结构读取。取消 AI 每轮固定调用次数，支持中断后续问，修复深色表头并区分单次上下文与每日统计。",
-  "pub_date": "2026-12-21T05:31:37.000Z",
+  "version": "1.1.2",
+  "notes": "切换 SQL 连接时保留对象树、表格和 ER 图的位置。ER 图改为批量读取结构，并与对象树共享清单，减少重复查询。新增可选的本机结构预览，默认关闭，可在「设置 → 本地存储」管理。",
+  "pub_date": "2026-12-21T07:37:33.158Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTeG50U1dhYXY0T3ZGYWdlczFwOGRneU5kRFZ3Rmc3Wm9vVnJ0N3RCRjN6ajA4UHNjZlNTUnIxRmt4dTQrOG9iNzV4alhDeU1ucVZHMnh5bmFiWE1Ec0h5MXBCckNEMlE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODMxMDk2CWZpbGU6REJIYXJib3JfMS4xLjFfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MS4xLjEKanI5eDd3TmU3clJsaEhVT2t6cy9EUFhYV2t0djN5V2llL0pMWG1sN00xOGVMVzBBVmlmdEtGN0pRUUR3VnpPWGpkdHhLV3pxY1JmeFdEQlVweFZ4QUE9PQo=",
-      "url": "https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.1/DBHarbor_1.1.1_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTeG50U1dhYXY0T25PcC9LM2ZMZTQ4RmJ5OGRFb1EwZHpqelQ3N1g2Z0xOUG9XeG90ZDc2UzBoMS9nVjBZYTJmYSsrZDhyS3JQYmh5dE5UOFR1UVVWd3lxU3h5ZXFheFFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODM4NjUzCWZpbGU6REJIYXJib3JfMS4xLjJfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MS4xLjIKVFI0RHBIdnRJQkYyaW0xblB6NW5aMXpJc0JsUXc2VGsxa2lRM1FWMGoxRTBXQnJsVEFXTVZDSG1qanpqVlpOejhDZzJQTi9RQUZOU3lWa1ZpV0JCQ3c9PQo=",
+      "url": "https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.2/DBHarbor_1.1.2_aarch64.app.tar.gz"
     }
   }
 }

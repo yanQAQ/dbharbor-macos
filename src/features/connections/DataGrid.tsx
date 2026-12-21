@@ -1,3 +1,5 @@
+import { useScrollMemory } from "@/lib/useSessionQuery";
+import type { SessionCache } from "@/lib/sessionCache";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowDown,
@@ -45,6 +47,8 @@ import {
 } from "./valueFormat";
 
 interface DataGridProps {
+  cache: SessionCache;
+  queryKey: string;
   result: ResultSet;
   structure: TableStructure;
   tableKey: string;
@@ -132,6 +136,8 @@ function hexDump(hex: string): string {
 }
 
 export function DataGrid({
+  cache,
+  queryKey,
   result,
   structure,
   tableKey,
@@ -165,6 +171,7 @@ export function DataGrid({
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [filterColumn, setFilterColumn] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  useScrollMemory(cache, `grid:${queryKey}`, containerRef);
 
   // 换页或重新加载之后，原来的活动格和选中行已经不一定在屏幕上了。
   // 在渲染时比对上一次的结果，而不是放进 effect：effect 要等这一帧画完才跑，

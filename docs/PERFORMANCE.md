@@ -180,3 +180,18 @@ scripts/db-fixtures.sh run python3 scripts/benchmark-network.py --release --rows
 ```
 
 复测时可通过 `--binary` 指向 `cargo test --locked --release --lib --manifest-path src-tauri/Cargo.toml --no-run` 生成的测试程序，跳过编译。没有在同一设备上运行 Navicat，也没有两台物理远端机器、生产负载或真实公网抖动的测试结果。
+
+## 9. PostgreSQL ER 图批量读取
+
+在本机 Docker 的 PostgreSQL 16 上创建 100 张表，每张表 3 列，共 99 条外键。使用同一条只读连接，显式指定模式，连续对比 3 轮。每轮先逐表读取完整结构，再批量读取画图所需的列和关系。两条路径都从获取对象清单开始计时，直到 Rust 生成带布局的图。测试逐轮断言两张图完全相同。
+
+| 读取方式 |   第 1 轮 |   第 2 轮 |   第 3 轮 |  中位耗时 |
+| -------- | --------: | --------: | --------: | --------: |
+| 逐表读取 | 662.86 ms | 680.06 ms | 700.12 ms | 680.06 ms |
+| 批量读取 |  26.67 ms |  28.53 ms |  23.49 ms |  26.67 ms |
+
+在这组样本中，批量读取的中位耗时减少约 96%。这是 Rust 调试构建的本机测试，未计入建连、IPC 和界面绘制。两条路径均未使用前端会话缓存。可在已启动测试夹具的环境中复测。
+
+```sh
+scripts/db-fixtures.sh run cargo test --manifest-path src-tauri/Cargo.toml --lib benchmark_postgres_er_100_tables -- --ignored --nocapture
+```

@@ -25,6 +25,7 @@ use crate::{
         DbDriver, ObjectKind, SessionLimits,
     },
     error::{AppError, ErrorCode},
+    metadata::{Catalog, MetadataStore},
 };
 
 use super::{
@@ -57,6 +58,7 @@ pub struct ConnectionStatus {
     /// 例如 `SQLite 3.50.4`。
     pub engine: String,
     pub read_only: bool,
+    pub metadata_cache: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -94,12 +96,19 @@ impl OpenSession {
     }
 }
 
+#[derive(Clone)]
+struct Connected {
+    session: OpenSession,
+    catalog: Arc<Catalog>,
+}
+
 pub struct ConnectionService {
     config: ConfigFile,
     secrets: Box<dyn SecretStore>,
     /// 安全阈值：连接级覆盖决定这条连接的语句超时与锁超时。
     settings: Arc<SettingsService>,
-    sessions: Mutex<HashMap<String, OpenSession>>,
+    sessions: Mutex<HashMap<String, Connected>>,
+    pub metadata: MetadataStore,
     /// 让"读文件 → 修改 → 写回"串行执行，避免两次并发保存互相覆盖。
     write_lock: Mutex<()>,
 }
@@ -196,8 +205,10 @@ impl ConnectionService {
         secrets: Box<dyn SecretStore>,
         settings: Arc<SettingsService>,
     ) -> Self {
+        let config_dir = config_dir.into();
         Self {
-            config: ConfigFile::new(config_dir.into().join("connections.json")),
+            metadata: MetadataStore::new(config_dir.join("metadata-cache.db")),
+            config: ConfigFile::new(config_dir.join("connections.json")),
             secrets,
             settings,
             sessions: Mutex::new(HashMap::new()),
@@ -232,6 +243,12 @@ impl ConnectionService {
                     .iter_mut()
                     .find(|connection| connection.id == id)
                     .ok_or_else(|| not_found(id))?;
+                if existing.target != input.target
+                    || existing.read_only != input.read_only
+                    || secrets.is_some()
+                {
+                    let _ = self.metadata.forget(id);
+                }
                 // 连接目标或只读设置变了，旧会话就不再对应现在的配置
                 if existing.target != input.target || existing.read_only != input.read_only {
                     self.close_session(id);
@@ -364,6 +381,7 @@ impl ConnectionService {
         connections.remove(index);
         self.config.save(&connections)?;
         self.close_session(id);
+        let _ = self.metadata.forget(id);
 
         // 到这里连接已经删除；凭据清不掉不该让整个操作失败，但要如实告诉用户
         for slot in SecretSlot::ALL {
@@ -472,8 +490,15 @@ impl ConnectionService {
         let status = ConnectionStatus {
             engine: session.engine_label(),
             read_only: config.read_only,
+            metadata_cache: config.sql_dialect().is_some() && self.metadata.ticket().is_some(),
         };
-        lock(&self.sessions)?.insert(id.to_string(), session);
+        let connected = Connected {
+            session,
+            catalog: Arc::new(Catalog::new(&config)),
+        };
+        if let Some(previous) = lock(&self.sessions)?.insert(id.to_string(), connected) {
+            previous.catalog.close();
+        }
         Ok(status)
     }
 
@@ -514,15 +539,29 @@ impl ConnectionService {
         load_secrets(self.secrets.as_ref(), id)
     }
 
+    fn connected(&self, id: &str) -> Result<Connected, AppError> {
+        lock(&self.sessions)?
+            .get(id)
+            .cloned()
+            .ok_or_else(|| not_connected(id))
+    }
+
+    pub fn workspace(&self, id: &str) -> Result<(SqlSession, Arc<Catalog>), AppError> {
+        let connected = self.connected(id)?;
+        match connected.session {
+            OpenSession::Sql(driver) => Ok((driver, connected.catalog)),
+            _ => Err(AppError::new(
+                ErrorCode::Validation,
+                "需要已打开的 SQL 连接",
+            )),
+        }
+    }
+
     /// 取这个连接的 SQL 会话。会话不存在（没连接过，或已被关闭）或连接不是 SQL 数据源时拒绝。
     ///
     /// 只在查表时持有登记表的锁；之后的操作不占它，不会挡住别的连接。
     pub fn session(&self, connection_id: &str) -> Result<SqlSession, AppError> {
-        match lock(&self.sessions)?
-            .get(connection_id)
-            .cloned()
-            .ok_or_else(|| not_connected(connection_id))?
-        {
+        match self.connected(connection_id)?.session {
             OpenSession::Sql(driver) => Ok(driver),
             OpenSession::Redis(_) => Err(AppError::new(
                 ErrorCode::Validation,
@@ -537,11 +576,7 @@ impl ConnectionService {
 
     /// 取这个连接的 Redis 会话。会话未打开或不是 Redis 数据源时拒绝。
     pub fn redis_session(&self, connection_id: &str) -> Result<Arc<RedisDriver>, AppError> {
-        match lock(&self.sessions)?
-            .get(connection_id)
-            .cloned()
-            .ok_or_else(|| not_connected(connection_id))?
-        {
+        match self.connected(connection_id)?.session {
             OpenSession::Redis(driver) => Ok(driver),
             OpenSession::Sql(_) | OpenSession::Mongo(_) => Err(AppError::new(
                 ErrorCode::Validation,
@@ -552,11 +587,7 @@ impl ConnectionService {
 
     /// 取这个连接的 MongoDB 会话。会话未打开或不是 MongoDB 数据源时拒绝。
     pub fn mongo_session(&self, connection_id: &str) -> Result<Arc<MongoDriver>, AppError> {
-        match lock(&self.sessions)?
-            .get(connection_id)
-            .cloned()
-            .ok_or_else(|| not_connected(connection_id))?
-        {
+        match self.connected(connection_id)?.session {
             OpenSession::Mongo(driver) => Ok(driver),
             OpenSession::Sql(_) | OpenSession::Redis(_) => Err(AppError::new(
                 ErrorCode::Validation,
@@ -568,7 +599,9 @@ impl ConnectionService {
     fn close_session(&self, id: &str) {
         // 关闭是尽力而为：登记表即使处于异常状态，也要把这条会话去掉
         if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.remove(id);
+            if let Some(previous) = sessions.remove(id) {
+                previous.catalog.close();
+            }
         }
     }
 }
@@ -1252,5 +1285,66 @@ mod tests {
         let (first, second) = tokio::join!(a_db.list_objects(), b_db.list_objects());
         assert_eq!(first.unwrap().len(), 1);
         assert!(second.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn metadata_tree_and_diagram_share_only_the_current_session_and_revision() {
+        use crate::{
+            er::diagram_from_catalog,
+            metadata::{Action, Preview, PreviewKind},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let service = service(dir.path(), Box::new(MemorySecrets::new()));
+        let path = seeded_db(dir.path());
+        let id = service.save(input(None, &path), None).unwrap().id;
+        service.metadata.manage(Action::Enable).unwrap();
+        assert!(service.connect(&id).await.unwrap().metadata_cache);
+        let (driver, catalog) = service.workspace(&id).unwrap();
+        let (left, right) =
+            tokio::join!(catalog.objects(&*driver, 0), catalog.objects(&*driver, 0));
+        let first = left.unwrap();
+        assert!(Arc::ptr_eq(&first, &right.unwrap()));
+        let ticket = service.metadata.ticket();
+        service.metadata.save_objects(ticket, &id, &catalog, &first);
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE extra(id INTEGER PRIMARY KEY)")
+            .unwrap();
+        // 同一版本的图复用清单，手动刷新后必须看见外部改动。
+        let graph = diagram_from_catalog(&*driver, None, None, Some((&catalog, 0)))
+            .await
+            .unwrap();
+        assert_eq!(graph.tables.len(), 1);
+        let fresh = diagram_from_catalog(&*driver, None, None, Some((&catalog, 1)))
+            .await
+            .unwrap();
+        assert_eq!(fresh.tables.len(), 2);
+        service.metadata.save_diagram(ticket, &id, &catalog, &fresh);
+        let filtered = diagram_from_catalog(&*driver, None, Some("items"), Some((&catalog, 1)))
+            .await
+            .unwrap();
+        service
+            .metadata
+            .save_diagram(ticket, &id, &catalog, &filtered);
+        service.disconnect(&id);
+        assert!(service.workspace(&id).is_err());
+        service.connect(&id).await.unwrap();
+        let (_, next) = service.workspace(&id).unwrap();
+        assert!(!Arc::ptr_eq(&catalog, &next));
+        assert!(
+            matches!(service.metadata.preview(&id,&next,PreviewKind::Diagram), Some(Preview::Diagram(value)) if value == fresh)
+        );
+        service
+            .save(input(Some(&id), &path_of(dir.path(), "other.db")), None)
+            .unwrap();
+        assert_eq!(service.metadata.manage(Action::Status).unwrap().entries, 0);
+        service.connect(&id).await.unwrap();
+        let (_, changed) = service.workspace(&id).unwrap();
+        service
+            .metadata
+            .save_objects(service.metadata.ticket(), &id, &changed, &[]);
+        assert_eq!(service.metadata.manage(Action::Status).unwrap().entries, 1);
+        service.delete(&id).unwrap();
+        assert_eq!(service.metadata.manage(Action::Status).unwrap().entries, 0);
     }
 }

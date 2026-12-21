@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { ipc } from "@/lib/ipc";
-import type { DbObject } from "@/lib/types";
+import { SessionCache } from "@/lib/sessionCache";
+import type { DbObject, Proposal } from "@/lib/types";
 
 /** 详情区可以显示的三种内容。 */
 export type DetailTab = "structure" | "data" | "ddl";
@@ -16,6 +17,7 @@ export interface WorkspaceTab {
   readonly readOnly: boolean;
   /** 每次重新建立连接递增，供工作区组件重新挂载以丢弃旧会话状态（如 Redis DB 号与未确认提议）。 */
   readonly sessionEpoch: number;
+  readonly cache: SessionCache;
 }
 
 let nextSessionEpoch = 1;
@@ -46,14 +48,14 @@ interface WorkspaceState {
   clearSelection: (connectionId: string) => void;
   setPane: (connectionId: string, pane: WorkspacePane) => void;
   setDetailTab: (connectionId: string, tab: DetailTab) => void;
-  setObjects: (connectionId: string, objects: DbObject[]) => void;
+  setObjects: (tab: WorkspaceTab, objects: DbObject[]) => void;
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 }
 
-export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
+export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   tabs: [],
   activeId: null,
   pickerOpen: false,
@@ -64,19 +66,28 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
 
   openTab: async (connectionId) => {
     const status = await ipc.connectDatabase(connectionId);
+    const previous = get().tabs.find((tab) => tab.connectionId === connectionId);
     const sessionEpoch = nextSessionEpoch++;
     set((state) => ({
       tabs: [
         ...state.tabs.filter((tab) => tab.connectionId !== connectionId),
-        { connectionId, engine: status.engine, readOnly: status.readOnly, sessionEpoch },
+        {
+          connectionId,
+          engine: status.engine,
+          readOnly: status.readOnly,
+          sessionEpoch,
+          cache: new SessionCache(status.metadataCache),
+        },
       ],
       // 连接可能换成了另一个文件，旧的对象清单不再可信
       objects: without(state.objects, connectionId),
       activeId: connectionId,
     }));
+    previous?.cache.refresh();
   },
 
   closeTab: async (connectionId) => {
+    const previous = get().tabs.find((tab) => tab.connectionId === connectionId);
     // 先从界面上移除，再去断开：断开失败也不该把标签留在原地
     set((state) => {
       const tabs = state.tabs.filter((tab) => tab.connectionId !== connectionId);
@@ -90,6 +101,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
         pane: without(state.pane, connectionId),
       };
     });
+    previous?.cache.refresh();
     try {
       await ipc.disconnectDatabase(connectionId);
     } catch {
@@ -112,8 +124,12 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
     set((state) => ({ pane: { ...state.pane, [connectionId]: pane } })),
   setDetailTab: (connectionId, tab) =>
     set((state) => ({ detailTab: { ...state.detailTab, [connectionId]: tab } })),
-  setObjects: (connectionId, objects) =>
-    set((state) => ({ objects: { ...state.objects, [connectionId]: objects } })),
+  setObjects: (tab, objects) =>
+    set((state) =>
+      state.tabs.includes(tab) && state.objects[tab.connectionId] !== objects
+        ? { objects: { ...state.objects, [tab.connectionId]: objects } }
+        : state,
+    ),
 }));
 
 /** 表或视图默认显示哪一页：用户切过就沿用，没切过先看结构。索引、触发器、函数与存储过程只看定义。 */
@@ -124,4 +140,30 @@ export function detailTabFor(
 ): DetailTab {
   if (object.kind !== "table" && object.kind !== "view") return "ddl";
   return state.detailTab[connectionId] ?? "structure";
+}
+
+/** 以真正写入的连接为准。跨库复制、编辑器和 AI 的目标未必是工作区当前标签。 */
+export function refreshSession(connectionId: string, rowsOnly = false) {
+  const state = useWorkspaceStore.getState();
+  const tab = state.tabs.find((candidate) => candidate.connectionId === connectionId);
+  if (rowsOnly) {
+    // 触发器、级联更新和视图也可能变化。
+    tab?.cache.rows.clear();
+    return;
+  }
+  // 复制目标可能只在对话框中连接过，没有工作区标签。
+  const invalidating = ipc.metadataForget(connectionId).catch(() => {});
+  if (!tab) return;
+  tab.cache.invalidating = invalidating;
+  tab.cache.refresh();
+  useWorkspaceStore.setState({ objects: without(state.objects, connectionId) });
+}
+
+export function refreshAfterWrite(proposal: Proposal) {
+  const rowsOnly =
+    ["grid_edit", "import", "generate"].includes(proposal.source) ||
+    (["editor", "ai", "copy"].includes(proposal.source) &&
+      proposal.statements.length > 0 &&
+      proposal.statements.every((sql) => /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql)));
+  refreshSession(proposal.connectionId, rowsOnly);
 }

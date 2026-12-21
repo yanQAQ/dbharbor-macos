@@ -11,11 +11,10 @@ import {
 import { Alert } from "@/components/ui/Alert";
 import { IconButton } from "@/components/ui/IconButton";
 import { Input, Select } from "@/components/ui/controls";
-import { useRefreshEffect } from "@/app/events";
 import { cn } from "@/lib/cn";
 import { ipc } from "@/lib/ipc";
 import type { ErDiagram as Diagram, ErEdge, ErTable } from "@/lib/types";
-import { useLoader } from "@/lib/useLoader";
+import { useSessionQuery } from "@/lib/useSessionQuery";
 import { useWorkspaceStore, type WorkspaceTab } from "@/stores/workspace";
 import { LoadError } from "./LoadError";
 
@@ -87,10 +86,14 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
   const connectionId = tab.connectionId;
   const setPane = useWorkspaceStore((state) => state.setPane);
   const select = useWorkspaceStore((state) => state.select);
-  const [scope, setScope] = useState<string | null>(null);
-  const [filterDraft, setFilterDraft] = useState("");
-  const [filter, setFilter] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [scope, setScope] = useState(tab.cache.er.scope);
+  const [filterDraft, setFilterDraft] = useState(tab.cache.er.filterDraft);
+  const [filter, setFilter] = useState(tab.cache.er.filter);
+  const diagramKey = JSON.stringify([scope, filter]);
+  useLayoutEffect(() => {
+    tab.cache.er = { scope, filterDraft, filter };
+  }, [tab, scope, filterDraft, filter]);
+  const [zoom, setZoom] = useState(() => tab.cache.cameras.get(diagramKey)?.zoom ?? 1);
   const [hover, setHover] = useState<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const zoomRef = useRef(1);
@@ -108,11 +111,20 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
     return () => clearTimeout(timer);
   }, [filterDraft, filter]);
 
-  const { data, error, loading, reload } = useLoader(
-    () => ipc.erDiagram(connectionId, scope, filter),
-    `er:${connectionId}:${scope ?? ""}:${filter ?? ""}`,
+  const { data, error, loading, reload } = useSessionQuery(
+    tab.cache.diagrams,
+    diagramKey,
+    async () => {
+      await tab.cache.invalidating;
+      return ipc.erDiagram(connectionId, scope, filter, tab.cache.objects.revision);
+    },
+    tab.cache.previews && scope === null && filter === null
+      ? async () => {
+          const preview = await ipc.metadataPreview(connectionId, "diagram");
+          return preview?.kind === "diagram" ? preview.data : null;
+        }
+      : undefined,
   );
-  useRefreshEffect(reload);
 
   const zoomTo = (next: number, px: number, py: number) => {
     const element = viewportRef.current;
@@ -189,20 +201,56 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
       const from = data.tables[edge.fromTable];
       const to = data.tables[edge.toTable];
       if (!from || !to) return null;
-      const touches = hover === null || edge.fromTable === hover || edge.toTable === hover;
-      return { edge, index, from, to, d: edgePath(from, to, edge, data.headerHeight), touches };
+      return { edge, index, from, to, d: edgePath(from, to, edge, data.headerHeight) };
     });
+  }, [data]);
+  const neighbours = useMemo(() => {
+    const connected = new Set<number>();
+    if (hover !== null && data) {
+      for (const edge of data.edges) {
+        if (edge.fromTable === hover) connected.add(edge.toTable);
+        if (edge.toTable === hover) connected.add(edge.fromTable);
+      }
+    }
+    return connected;
   }, [data, hover]);
 
-  // 换了一张图（刚读出来、换了范围或筛选）：整张放进窗口里
-  const seen = useRef<Diagram | null>(null);
+  // 每个范围和筛选各自记住视口；同一张图后台更新时保持用户所在的位置。
   const fitRef = useRef(fit);
   fitRef.current = fit;
   useLayoutEffect(() => {
-    if (!data || seen.current === data) return;
-    seen.current = data;
-    fitRef.current();
-  }, [data]);
+    const element = viewportRef.current;
+    if (!element || !hasCanvas) return;
+    const saved = tab.cache.cameras.get(diagramKey);
+    if (!saved) {
+      fitRef.current();
+    } else if (saved.zoom === zoomRef.current) {
+      element.scrollLeft = saved.left;
+      element.scrollTop = saved.top;
+    } else {
+      anchorRef.current = { x: saved.left / saved.zoom, y: saved.top / saved.zoom, px: 0, py: 0 };
+      setZoom(saved.zoom);
+    }
+    // 切换筛选时旧画布可能已被移出 DOM，此时读取 scrollTop 会变成 0。
+    const save = () => {
+      if (element.isConnected) {
+        tab.cache.cameras.set(diagramKey, {
+          left: element.scrollLeft,
+          top: element.scrollTop,
+          zoom: zoomRef.current,
+        });
+      }
+    };
+    element.addEventListener("scroll", save);
+    return () => element.removeEventListener("scroll", save);
+  }, [tab, diagramKey, hasCanvas]);
+
+  useLayoutEffect(() => {
+    const element = viewportRef.current;
+    if (element && hasCanvas && !anchorRef.current) {
+      tab.cache.cameras.set(diagramKey, { left: element.scrollLeft, top: element.scrollTop, zoom });
+    }
+  }, [tab, diagramKey, hasCanvas, zoom]);
 
   const openObject = () => setPane(connectionId, "object");
 
@@ -216,6 +264,11 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
         <IconButton icon={ArrowLeft} label="回到对象详情" onClick={openObject} data-er-back />
         <Network className="h-4 w-4 shrink-0 text-neutral-500 dark:text-neutral-400" aria-hidden />
         <h2 className="shrink-0 text-[13px] font-semibold">ER 图</h2>
+        {scope !== null && !data && error && (
+          <button type="button" className="link-action text-xs" onClick={() => setScope(null)}>
+            回到默认范围
+          </button>
+        )}
         {data && data.scopes.length > 0 && (
           <Select
             aria-label="ER 图的范围"
@@ -245,7 +298,7 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
         </div>
         {data && (
           <span className="shrink-0 text-[11px] text-neutral-500 tabular-nums dark:text-neutral-400">
-            {data.tables.length} 张表 · {data.edges.length} 条关系线
+            {data.tables.length} 张表 · {data.edges.length} 条关系线{loading && " · 正在更新…"}
           </span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -365,37 +418,34 @@ export function ErDiagramView({ tab }: { tab: WorkspaceTab }) {
                   </defs>
                   {paths.map((item) => {
                     if (!item) return null;
+                    const touches =
+                      hover === null ||
+                      item.edge.fromTable === hover ||
+                      item.edge.toTable === hover;
                     return (
                       <path
                         key={item.index}
                         d={item.d}
                         fill="none"
-                        strokeWidth={hover !== null && item.touches ? 2 : 1.25}
+                        strokeWidth={hover !== null && touches ? 2 : 1.25}
                         strokeLinecap="round"
-                        markerEnd={`url(#${markerId}${hover !== null && item.touches ? "-on" : ""})`}
+                        markerEnd={`url(#${markerId}${hover !== null && touches ? "-on" : ""})`}
                         className={cn(
                           "transition-opacity",
-                          hover !== null && item.touches
+                          hover !== null && touches
                             ? "stroke-blue-500"
                             : "stroke-neutral-400 dark:stroke-neutral-500",
-                          hover !== null && !item.touches && "opacity-20",
+                          hover !== null && !touches && "opacity-20",
                         )}
                         data-er-edge={`${item.from.name} -> ${item.to.name}`}
-                        data-er-touched={hover === null ? undefined : item.touches ? "yes" : "no"}
+                        data-er-touched={hover === null ? undefined : touches ? "yes" : "no"}
                       />
                     );
                   })}
                 </svg>
                 {data.tables.map((table, index) => {
                   // 悬停一张表时，与它有关系的表和线都留着，其余的淡下去
-                  const related =
-                    hover !== null &&
-                    data.edges.some(
-                      (edge) =>
-                        (edge.fromTable === hover && edge.toTable === index) ||
-                        (edge.toTable === hover && edge.fromTable === index),
-                    );
-                  const dimmed = hover !== null && hover !== index && !related;
+                  const dimmed = hover !== null && hover !== index && !neighbours.has(index);
                   return (
                     <div
                       key={table.name}

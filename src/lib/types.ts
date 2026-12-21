@@ -122,8 +122,18 @@ export interface ConnectionSecrets {
 
 /** vault::connections::ConnectionStatus */
 export interface ConnectionStatus {
+  metadataCache?: boolean;
   engine: string;
   readOnly: boolean;
+}
+
+export type MetadataPreview =
+  { kind: "objects"; data: DbObject[] } | { kind: "diagram"; data: ErDiagram };
+
+export interface MetadataUsage {
+  enabled: boolean;
+  entries: number;
+  bytes: number;
 }
 
 /** vault::connections::TestReport */

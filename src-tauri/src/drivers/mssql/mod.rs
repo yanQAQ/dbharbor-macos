@@ -701,6 +701,19 @@ impl DbDriver for MssqlDriver {
         Ok(structure)
     }
 
+    async fn diagram_tables(&self, names: &[String]) -> DriverResult<super::DiagramTables> {
+        let names = names.to_vec();
+        self.run(
+            Retry::Reads,
+            budget_for(self.statement_timeout),
+            move |client| {
+                let names = names.clone();
+                Box::pin(async move { schema::diagram_tables(client, &names).await })
+            },
+        )
+        .await
+    }
+
     async fn object_ddl(&self, object: &DbObject) -> DriverResult<String> {
         let object = object.clone();
         self.run(

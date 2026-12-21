@@ -1,6 +1,6 @@
 [package]
 name = "dbharbor"
-version = "1.1.1"
+version = "1.1.2"
 description = "DBHarbor — Mac 专业数据库管理工具，内置可配置 AI 助手与数据安全闸门"
 authors = ["yanQAQ"]
 license = "MIT"

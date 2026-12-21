@@ -1,3 +1,4 @@
+import { refreshSession } from "@/stores/workspace";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Copy,
@@ -371,6 +372,7 @@ function ChangeDetailPane({ id, onChanged }: { id: string; onChanged: () => void
               onClick={() =>
                 void run(async () => {
                   await ipc.safetyUndo(record.id);
+                  refreshSession(record.connectionId, true);
                   requestRefresh();
                   onChanged();
                 }, "已撤销这次写操作")
@@ -596,6 +598,7 @@ function RecyclePanel({
     setFailure(null);
     try {
       const report = await ipc.safetyRecycleRestore(entry.id);
+      refreshSession(entry.connectionId, true);
       toast(
         `已把这一行放回「${shortName(entry.tableName)}」`,
         "success",

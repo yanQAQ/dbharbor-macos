@@ -1,3 +1,4 @@
+import { refreshAfterWrite } from "@/stores/workspace";
 import { useEffect, useState } from "react";
 import { LoaderCircle, ShieldAlert } from "@/components/ui/icons";
 import { Alert } from "@/components/ui/Alert";
@@ -68,8 +69,10 @@ export function ConfirmCard({
     setFailure(null);
     try {
       const report = await ipc.safetyConfirm(proposal.id, { phrase: typed.trim() || null });
+      refreshAfterWrite(proposal);
       onDone(report);
     } catch (err) {
+      if (isUnknownOutcome(err)) refreshAfterWrite(proposal);
       const error = toAppError(err);
       if (error.code === "proposal_expired") void ipc.safetyDiscard(proposal.id).catch(() => {});
       setFailure({

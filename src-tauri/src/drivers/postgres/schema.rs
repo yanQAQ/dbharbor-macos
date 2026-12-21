@@ -8,8 +8,8 @@ use tokio_postgres::Client;
 use crate::{
     drivers::{
         grid::{ColumnSql, RowLocator},
-        quote_ident, CellKind, DbCell, DbObject, ForeignKey, ObjectKind, SchemaEntry, TableColumn,
-        TableIndex, TableStructure,
+        quote_ident, CellKind, DbCell, DbObject, DiagramColumn, DiagramTables, ForeignKey,
+        ObjectKind, SchemaEntry, TableColumn, TableIndex, TableStructure,
     },
     error::{AppError, ErrorCode},
 };
@@ -104,6 +104,56 @@ async fn resolve(client: &Client, table: &str) -> Result<Resolved, OpError> {
             )))
         }
     }
+}
+
+pub(crate) async fn diagram_tables(
+    client: &Client,
+    names: &[String],
+) -> Result<DiagramTables, OpError> {
+    let mut tables = DiagramTables::new();
+    // LEFT JOIN 保留 PostgreSQL 允许的零列表。只读 pg_catalog，主键与外键按约束列号匹配。
+    let columns = format!(
+        "SELECT n.nspname, c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                EXISTS (SELECT 1 FROM pg_constraint pk WHERE pk.conrelid = c.oid
+                        AND pk.contype = 'p' AND a.attnum = ANY(pk.conkey))
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         WHERE {USER_RELATIONS} AND c.relkind IN ('r', 'p', 'f')
+           AND n.nspname || '.' || c.relname = ANY($1::text[])
+         ORDER BY c.oid, a.attnum"
+    );
+    for row in client.query(&columns, &[&names]).await? {
+        let table = tables.entry(qualified(row.get(0), row.get(1))).or_default();
+        if let Some(name) = row.get(2) {
+            table.columns.push(DiagramColumn {
+                name,
+                declared_type: row.get(3),
+                nullable: !row.get::<_, bool>(4),
+                primary_key: row.get(5),
+            });
+        }
+    }
+    let keys = format!(
+        "SELECT n.nspname, c.relname, a.attname, rn.nspname, rc.relname, ra.attname
+         FROM pg_constraint fk
+         JOIN pg_class c ON c.oid = fk.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_class rc ON rc.oid = fk.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+         CROSS JOIN LATERAL generate_subscripts(fk.conkey, 1) k(pos)
+         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = fk.conkey[k.pos]
+         JOIN pg_attribute ra ON ra.attrelid = rc.oid AND ra.attnum = fk.confkey[k.pos]
+         WHERE {USER_RELATIONS} AND fk.contype = 'f' AND n.nspname || '.' || c.relname = ANY($1::text[])
+         ORDER BY c.oid, fk.conname, k.pos"
+    );
+    for row in client.query(&keys, &[&names]).await? {
+        if let Some(table) = tables.get_mut(&qualified(row.get(0), row.get(1))) {
+            table.foreign_keys.push(ForeignKey {
+                column: row.get(2),
+                references_table: qualified(row.get(3), row.get(4)),
+                references_column: row.get(5),
+            });
+        }
+    }
+    Ok(tables)
 }
 
 pub(crate) async fn list_objects(client: &Client) -> Result<Vec<DbObject>, OpError> {

@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/controls";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/SegmentedControl";
-import { requestRefresh } from "@/app/events";
 import { ConfirmCard } from "@/features/safety/ConfirmCard";
 import { toastExecuted } from "@/features/safety/undo";
 import { errorMessage, toAppError } from "@/lib/error";
@@ -1037,7 +1036,6 @@ export function CopyTableDialog({
           onDone={(report) => {
             const current = activeProposal;
             setActiveProposal(null);
-            requestRefresh();
             if (current.step === "create" && current.createSnapshot) {
               toast(`已新建目标表「${current.createSnapshot.table}」`, "success");
               setCreatedTarget(current.createSnapshot);

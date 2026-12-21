@@ -567,6 +567,15 @@ impl DbDriver for PostgresDriver {
         Ok(info)
     }
 
+    async fn diagram_tables(&self, names: &[String]) -> DriverResult<super::DiagramTables> {
+        let names = names.to_vec();
+        self.read("读取 ER 图结构", move |client| {
+            let names = names.clone();
+            Box::pin(async move { schema::diagram_tables(client, &names).await })
+        })
+        .await
+    }
+
     async fn object_ddl(&self, object: &DbObject) -> DriverResult<String> {
         let object = object.clone();
         self.read("读取对象定义", move |client| {

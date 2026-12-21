@@ -10,8 +10,8 @@ use crate::{
     drivers::{
         grid::{ColumnSql, RowLocator},
         session::OpError,
-        CellKind, ColumnExtras, DbObject, Dialect, ForeignKey, ObjectKind, SchemaEntry,
-        TableColumn, TableIndex, TableStructure,
+        CellKind, ColumnExtras, DbObject, DiagramColumn, DiagramTables, Dialect, ForeignKey,
+        ObjectKind, SchemaEntry, TableColumn, TableIndex, TableStructure,
     },
     error::{AppError, ErrorCode},
 };
@@ -173,6 +173,62 @@ const FOREIGN_KEY_SQL: &str = "SELECT COLUMN_NAME, REFERENCED_TABLE_SCHEMA, \
      FROM information_schema.KEY_COLUMN_USAGE \
      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
      ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION";
+
+pub(crate) async fn diagram_tables(
+    conn: &mut Conn,
+    names: &[String],
+) -> Result<DiagramTables, OpError> {
+    let mut tables = DiagramTables::new();
+    let Some(first) = names.first() else {
+        return Ok(tables);
+    };
+    let (schema, _) = split_name(first)?;
+    // IN 中只有占位符，限定库名和表名可避免对整个 information_schema 做扫描。
+    let mut params = vec![mysql::Value::from(schema)];
+    for name in names {
+        params.push(mysql::Value::from(split_name(name)?.1));
+    }
+    let slots = vec!["?"; names.len()].join(",");
+    let columns = format!(
+        "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY
+         FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({slots})
+         ORDER BY TABLE_NAME, ORDINAL_POSITION"
+    );
+    for row in rows(conn, &columns, params.clone()).await? {
+        let name = text_column(&row, 0)?.unwrap_or_default();
+        tables
+            .entry(format!("{schema}.{name}"))
+            .or_default()
+            .columns
+            .push(DiagramColumn {
+                name: text_column(&row, 1)?.unwrap_or_default(),
+                declared_type: text_column(&row, 2)?.unwrap_or_default(),
+                nullable: matches!(text_column(&row, 3)?.as_deref(), Some("YES" | "1")),
+                primary_key: text_column(&row, 4)?.as_deref() == Some("PRI"),
+            });
+    }
+    let keys = format!(
+        "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+         FROM information_schema.KEY_COLUMN_USAGE
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ({slots}) AND REFERENCED_TABLE_NAME IS NOT NULL
+         ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+    );
+    for row in rows(conn, &keys, params).await? {
+        let name = text_column(&row, 0)?.unwrap_or_default();
+        if let Some(table) = tables.get_mut(&format!("{schema}.{name}")) {
+            table.foreign_keys.push(ForeignKey {
+                column: text_column(&row, 1)?.unwrap_or_default(),
+                references_table: format!(
+                    "{}.{}",
+                    text_column(&row, 2)?.unwrap_or_default(),
+                    text_column(&row, 3)?.unwrap_or_default()
+                ),
+                references_column: text_column(&row, 4)?,
+            });
+        }
+    }
+    Ok(tables)
+}
 
 pub(crate) async fn list_objects(conn: &mut Conn) -> Result<Vec<DbObject>, OpError> {
     let mut objects = Vec::new();

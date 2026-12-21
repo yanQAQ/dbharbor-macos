@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Columns3Cog,
   Copy,
@@ -12,14 +12,13 @@ import {
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/SegmentedControl";
 import { Button } from "@/components/ui/Button";
 import { Loading } from "@/components/ui/Loading";
-import { requestRefresh, useRefreshEffect } from "@/app/events";
 import { toast } from "@/stores/toast";
 import { ConfirmCard } from "@/features/safety/ConfirmCard";
 import { toastExecuted } from "@/features/safety/undo";
 import { errorMessage } from "@/lib/error";
 import { ipc } from "@/lib/ipc";
 import type { AlterOp, GenerateRequest, ImportRequest, ManagedKind, Proposal } from "@/lib/types";
-import { useLoader } from "@/lib/useLoader";
+import { useScrollMemory, useSessionQuery } from "@/lib/useSessionQuery";
 import { useWorkspaceStore, type DetailTab, type WorkspaceTab } from "@/stores/workspace";
 import { ConnectionOverview } from "./ConnectionOverview";
 import { DataTab } from "./DataTab";
@@ -60,19 +59,22 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
   // 只有表和视图需要读结构；索引和触发器只看建表语句
   const tableName = object && isContainer(object) ? object.name : null;
   const {
-    data: loaded,
+    data: structure,
     error,
     reload,
-    fresh,
-  } = useLoader(
-    () => (tableName ? ipc.tableStructure(connectionId, tableName) : Promise.resolve(null)),
-    `structure:${connectionId}:${object?.kind ?? ""}:${tableName ?? ""}`,
+    loading,
+  } = useSessionQuery(
+    tab.cache.structures,
+    tableName === null ? null : JSON.stringify([object?.kind, tableName]),
+    () => ipc.tableStructure(connectionId, tableName!),
   );
-  // 换了一个对象、新的结构还没读回来的时候，手上的是上一个对象的结构：不能当成这一张表的。
-  // 导入向导和数据生成器打开时照着它定初始值（列的对应、每一列的规则），记下了就不改了；
-  // 数据页照着它定能不能编辑、按哪几列定位一行。
-  const structure = fresh ? loaded : null;
-  useRefreshEffect(reload);
+  const detailRef = useRef<HTMLDivElement>(null);
+  useScrollMemory(
+    tab.cache,
+    `structure:${tableName}`,
+    detailRef,
+    !!structure && (detailTab ?? "structure") === "structure",
+  );
 
   // 导入：向导只读文件，评估出来的提议由确认卡片展示，执行仍然只有确认这一条路
   const [importOpen, setImportOpen] = useState(false);
@@ -82,12 +84,14 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateProposal, setGenerateProposal] = useState<Proposal | null>(null);
   const [generateRequest, setGenerateRequest] = useState<GenerateRequest | null>(null);
-  const canImport = object?.kind === "table" && structure?.kind === "table" && !tab.readOnly;
+  const canImport =
+    !loading && object?.kind === "table" && structure?.kind === "table" && !tab.readOnly;
   // 整表 / 视图导出严格只读：表与视图、只读与可写连接均可导出（仅在结构已切到当前对象时显示）
-  const canExport = (object?.kind === "table" || object?.kind === "view") && structure !== null;
+  const canExport =
+    !loading && (object?.kind === "table" || object?.kind === "view") && structure !== null;
   const [exportOpen, setExportOpen] = useState(false);
   // Schema 对比本身只读：只读连接上也能看差异，只是不能执行
-  const canCompare = object?.kind === "table" && structure?.kind === "table";
+  const canCompare = !loading && object?.kind === "table" && structure?.kind === "table";
   const [compareOpen, setCompareOpen] = useState(false);
   const [diffProposal, setDiffProposal] = useState<Proposal | null>(null);
   // 跨库复制：源表可以是只读连接（把只读源库的数据复制到可写的目标库），目标连接由用户在对话框里显式选择
@@ -324,9 +328,9 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           />
         </div>
       </header>
-      <div className="min-h-0 flex-1 overflow-auto bg-white dark:bg-neutral-950/20">
+      <div ref={detailRef} className="min-h-0 flex-1 overflow-auto bg-white dark:bg-neutral-950/20">
         {current === "ddl" ? (
-          <DdlTab connectionId={connectionId} object={object} />
+          <DdlTab tab={tab} object={object} />
         ) : !structure ? (
           <div className="p-4">
             {error ? (
@@ -338,7 +342,13 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
         ) : current === "structure" ? (
           <StructureTab structure={structure} onData={() => setDetailTab(connectionId, "data")} />
         ) : (
-          <DataTab tab={tab} object={object} structure={structure} />
+          <DataTab
+            key={objectKey(object)}
+            refreshing={loading}
+            tab={tab}
+            object={object}
+            structure={structure}
+          />
         )}
       </div>
 
@@ -409,7 +419,8 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           }}
         />
       )}
-      {copyOpen && structure?.kind === "table" && (
+      {/* 同库复制的第一步会新建目标表并刷新结构。保留向导，第二步还要用刚确认的目标。 */}
+      {copyOpen && object.kind === "table" && (
         <CopyTableDialog
           // 换了一张表就从头开始：类型映射与目标选择是照上一张表做的
           key={object.name}
@@ -426,8 +437,6 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           onDone={(report) => {
             setAlterProposal(null);
             toastExecuted(connectionId, report, "已修改表结构");
-            // 结构变了：结构页、数据页都要按新的样子重画
-            requestRefresh();
           }}
         />
       )}
@@ -438,8 +447,6 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           onDone={(report) => {
             setDiffProposal(null);
             toastExecuted(connectionId, report, "已修改表结构");
-            // 结构变了：结构页、数据页都要按新的样子重画
-            requestRefresh();
           }}
         />
       )}
@@ -451,8 +458,6 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           onDone={(report) => {
             setImportProposal(null);
             toastExecuted(connectionId, report, "已导入");
-            // 打开着的表要按导入后的数据重画
-            requestRefresh();
           }}
         />
       )}
@@ -464,8 +469,6 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
           onDone={(report) => {
             setGenerateProposal(null);
             toastExecuted(connectionId, report, "已生成");
-            // 打开着的表要按生成后的数据重画
-            requestRefresh();
           }}
         />
       )}
@@ -549,7 +552,6 @@ export function ObjectDetail({ tab }: { tab: WorkspaceTab }) {
             ) {
               clearSelection(connectionId);
             }
-            requestRefresh();
           }}
         />
       )}

@@ -18,6 +18,8 @@ import type {
   ConnectionSafetyThresholds,
   ConnectionSecrets,
   ConnectionStatus,
+  MetadataPreview,
+  MetadataUsage,
   CopyCreatePreview,
   CopyCreateRequest,
   CopyDataRequest,
@@ -130,7 +132,13 @@ const realApi = {
   disconnectDatabase: (id: string) => invoke<void>("disconnect_database", { id }),
 
   // 在已打开的连接上读写
-  listObjects: (id: string) => invoke<DbObject[]>("list_objects", { id }),
+  metadataCache: (action: "status" | "enable" | "disable" | "clear") =>
+    invoke<MetadataUsage>("metadata_cache", { action }),
+  metadataPreview: (id: string, kind: MetadataPreview["kind"]) =>
+    invoke<MetadataPreview | null>("metadata_preview", { id, kind }),
+  metadataForget: (id: string) => invoke<void>("metadata_forget", { id }),
+  listObjects: (id: string, revision?: number) =>
+    invoke<DbObject[]>("list_objects", { id, revision }),
   tableStructure: (id: string, table: string) =>
     invoke<TableStructure>("table_structure", { id, table }),
   objectDdl: (id: string, object: DbObject) => invoke<string>("object_ddl", { id, object }),
@@ -267,8 +275,8 @@ const realApi = {
     }),
   copyProposeData: (request: CopyDataRequest) => invoke<Proposal>("copy_propose_data", { request }),
   /** ER 图（只读）：一个范围里的表、外键关系和排好的位置。`scope` 为空时用数据库自己的默认库 / 模式。 */
-  erDiagram: (id: string, scope: string | null, filter: string | null) =>
-    invoke<ErDiagram>("er_diagram", { id, scope, filter }),
+  erDiagram: (id: string, scope: string | null, filter: string | null, revision?: number) =>
+    invoke<ErDiagram>("er_diagram", { id, scope, filter, revision }),
   // 对象管理（视图 / 触发器 / 函数 / 存储过程）。模板与编辑草稿只读；写操作全部经安全闸门出提议。
   objectTemplate: (id: string, kind: ManagedKind, table: string | null = null) =>
     invoke<ObjectTemplate>("object_template", { connectionId: id, kind, table }),

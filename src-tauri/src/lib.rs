@@ -19,6 +19,7 @@ mod import;
 mod jobs;
 #[cfg(target_os = "macos")]
 mod menu;
+mod metadata;
 mod objects;
 mod safety;
 mod schema;
@@ -104,6 +105,9 @@ pub fn run() {
             commands::connections::test_connection,
             commands::connections::connect_database,
             commands::connections::disconnect_database,
+            commands::database::metadata_cache,
+            commands::database::metadata_forget,
+            commands::database::metadata_preview,
             commands::database::list_objects,
             commands::database::table_structure,
             commands::alter::alter_preview,

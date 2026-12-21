@@ -9,8 +9,8 @@ use crate::{
     drivers::{
         grid::{ColumnSql, RowLocator},
         session::OpError,
-        CellKind, ColumnExtras, DbObject, DbValue, Dialect, ForeignKey, ObjectKind, SchemaEntry,
-        TableColumn, TableIndex, TableStructure,
+        CellKind, ColumnExtras, DbObject, DbValue, DiagramColumn, DiagramTables, Dialect,
+        ForeignKey, ObjectKind, SchemaEntry, TableColumn, TableIndex, TableStructure,
     },
     error::{AppError, ErrorCode},
 };
@@ -98,25 +98,25 @@ struct RawColumn {
     collation: Option<String>,
 }
 
-fn format_declared_type(col: &RawColumn) -> String {
-    let base = col.data_type.to_ascii_lowercase();
+fn format_declared_type(data_type: &str, max_length: i64, precision: i64, scale: i64) -> String {
+    let base = data_type.to_ascii_lowercase();
     match base.as_str() {
         "varchar" | "char" | "varbinary" | "binary" => {
-            if col.max_length < 0 {
+            if max_length < 0 {
                 format!("{base}(max)")
             } else {
-                format!("{base}({})", col.max_length)
+                format!("{base}({})", max_length)
             }
         }
         "nvarchar" | "nchar" => {
-            if col.max_length < 0 {
+            if max_length < 0 {
                 format!("{base}(max)")
             } else {
-                format!("{base}({})", col.max_length / 2)
+                format!("{base}({})", max_length / 2)
             }
         }
-        "decimal" | "numeric" => format!("{base}({}, {})", col.precision, col.scale),
-        "datetime2" | "datetimeoffset" | "time" => format!("{base}({})", col.scale),
+        "decimal" | "numeric" => format!("{base}({}, {})", precision, scale),
+        "datetime2" | "datetimeoffset" | "time" => format!("{base}({})", scale),
         _ => base,
     }
 }
@@ -182,6 +182,90 @@ pub(crate) async fn default_schema(client: &mut MssqlClient) -> Result<Option<St
         .first()
         .and_then(|r| row_text(r, 0).ok().flatten())
         .filter(|s| !s.is_empty()))
+}
+
+pub(crate) async fn diagram_tables(
+    client: &mut MssqlClient,
+    names: &[String],
+) -> Result<DiagramTables, OpError> {
+    let mut tables = DiagramTables::new();
+    let Some(first) = names.first() else {
+        return Ok(tables);
+    };
+    let (schema, _) = split_name(first)?;
+    let mut params = vec![DbValue::Text(schema.to_string())];
+    for name in names {
+        params.push(DbValue::Text(split_name(name)?.1.to_string()));
+    }
+    let slots = (2..=params.len())
+        .map(|i| format!("@P{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let columns = format!(
+        "SELECT t.name, c.name, ty.name, CAST(c.max_length AS BIGINT), CAST(c.precision AS BIGINT),
+                CAST(c.scale AS BIGINT), CAST(c.is_nullable AS INT),
+                CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i
+                    JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                    WHERE i.object_id = t.object_id AND i.is_primary_key = 1 AND ic.key_ordinal > 0
+                    AND ic.column_id = c.column_id) THEN 1 ELSE 0 END
+         FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.columns c ON c.object_id = t.object_id
+         JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+         WHERE s.name = @P1 AND t.name IN ({slots}) AND t.is_ms_shipped = 0
+         ORDER BY t.name, c.column_id"
+    );
+    for row in query_rows(client, &columns, &params).await? {
+        let name = row_text(&row, 0)?.unwrap_or_default();
+        let number = |index| -> Result<i64, OpError> {
+            Ok(row_text(&row, index)?
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0))
+        };
+        let declared_type = format_declared_type(
+            &row_text(&row, 2)?.unwrap_or_default(),
+            number(3)?,
+            number(4)?,
+            number(5)?,
+        );
+        tables
+            .entry(format!("{schema}.{name}"))
+            .or_default()
+            .columns
+            .push(DiagramColumn {
+                name: row_text(&row, 1)?.unwrap_or_default(),
+                declared_type,
+                nullable: number(6)? != 0,
+                primary_key: number(7)? != 0,
+            });
+    }
+    let keys = format!(
+        "SELECT t.name, c.name, rs.name, rt.name, rc.name
+         FROM sys.foreign_key_columns fkc
+         JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+         JOIN sys.tables t ON t.object_id = fkc.parent_object_id
+         JOIN sys.schemas s ON s.schema_id = t.schema_id
+         JOIN sys.columns c ON c.object_id = t.object_id AND c.column_id = fkc.parent_column_id
+         JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id
+         JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+         JOIN sys.columns rc ON rc.object_id = rt.object_id AND rc.column_id = fkc.referenced_column_id
+         WHERE s.name = @P1 AND t.name IN ({slots}) AND t.is_ms_shipped = 0
+         ORDER BY t.name, fk.name, fkc.constraint_column_id"
+    );
+    for row in query_rows(client, &keys, &params).await? {
+        let name = row_text(&row, 0)?.unwrap_or_default();
+        if let Some(table) = tables.get_mut(&format!("{schema}.{name}")) {
+            table.foreign_keys.push(ForeignKey {
+                column: row_text(&row, 1)?.unwrap_or_default(),
+                references_table: format!(
+                    "{}.{}",
+                    row_text(&row, 2)?.unwrap_or_default(),
+                    row_text(&row, 3)?.unwrap_or_default()
+                ),
+                references_column: row_text(&row, 4)?,
+            });
+        }
+    }
+    Ok(tables)
 }
 
 pub(crate) async fn list_objects(client: &mut MssqlClient) -> Result<Vec<DbObject>, OpError> {
@@ -493,7 +577,8 @@ pub(crate) async fn table_columns(
             .iter()
             .position(|k| k == &raw.name)
             .map_or(0i64, |pos| (pos + 1) as i64);
-        let declared_type = format_declared_type(raw);
+        let declared_type =
+            format_declared_type(&raw.data_type, raw.max_length, raw.precision, raw.scale);
         let (kind, select, order, text) = column_exprs(raw);
         if raw.is_identity {
             has_identity = true;

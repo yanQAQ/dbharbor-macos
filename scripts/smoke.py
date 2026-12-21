@@ -441,20 +441,35 @@ def screenshot(name: str) -> str | None:
     return str(path) if path.exists() else None
 
 
-def app_pids() -> list[int]:
-    """开发版应用进程的 pid。按可执行文件名找，不依赖启动时的完整路径。"""
-    result = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True)
-    pids = []
+def app_pids(launcher: subprocess.Popen | None) -> list[int]:
+    """只识别本次 tauri dev 启动的子进程，不能操作用户已经在运行的同名应用。"""
+    if launcher is None or launcher.poll() is not None:
+        return []
+    result = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True)
+    parents = {}
+    candidates = []
     for line in result.stdout.splitlines():
-        pid, _, command = line.strip().partition(" ")
-        if os.path.basename(command).lower() == "dbharbor" and pid.isdigit():
-            pids.append(int(pid))
-    return pids
+        fields = line.split(None, 2)
+        if len(fields) != 3:
+            continue
+        pid, parent = int(fields[0]), int(fields[1])
+        parents[pid] = parent
+        if os.path.basename(fields[2]).lower() == "dbharbor":
+            candidates.append(pid)
+    children = []
+    for pid in candidates:
+        ancestor = pid
+        while ancestor > 1 and ancestor in parents:
+            ancestor = parents[ancestor]
+            if ancestor == launcher.pid:
+                children.append(pid)
+                break
+    return children
 
 
-def menu_items() -> str | None:
+def menu_items(launcher: subprocess.Popen | None) -> str | None:
     """菜单栏里每个菜单的标题和项目；没有辅助功能权限时返回 None。"""
-    pids = app_pids()
+    pids = app_pids(launcher)
     if not pids:
         print("（读不到应用菜单：找不到应用进程）")
         return None
@@ -1727,14 +1742,6 @@ def stop(process: subprocess.Popen | None, grace: int = 20) -> None:
         process.wait()
 
 
-def kill_leftovers() -> list[int]:
-    """兜底：应用进程还在的话结束掉，不让窗口留在用户的屏幕上。"""
-    leftovers = app_pids()
-    for pid in leftovers:
-        os.kill(pid, signal.SIGTERM)
-    return leftovers
-
-
 def seeded_customers() -> list[tuple[int, str, str | None, float]]:
     """造数据时写进 customers 的全部行，与 create_database 的公式一致。"""
     return [
@@ -2450,7 +2457,7 @@ def verify_import(db_path: Path) -> list[tuple[str, bool, str]]:
     return checks
 
 
-def verify_generate(db_path: Path) -> list[tuple[str, bool, str]]:
+def verify_generate(db_path: Path, has_servers: bool) -> list[tuple[str, bool, str]]:
     """不依赖应用核对数据生成器：涉及的表回到了原样；审计库里来源是数据生成器的记录与页面上走过的几步对得上。
 
     与 e2e/main.tsx 的次序一致（SQLite 上 runGenerateScenarios 的几步，之后是 MySQL、PostgreSQL 上各一次）：
@@ -2485,9 +2492,12 @@ def verify_generate(db_path: Path) -> list[tuple[str, bool, str]]:
         ("undone", "smoke_notes"),
         ("failed", "customers"),
         ("committed", "smoke_notes"),
-        ("undone", "dbharbor.smoke_customers"),
-        ("undone", "public.smoke_customers"),
     ]
+    if has_servers:
+        expected.extend([
+            ("undone", "dbharbor.smoke_customers"),
+            ("undone", "public.smoke_customers"),
+        ])
     checks.append(
         (
             "独立核对：数据生成器——审计库里来源是数据生成器的记录与走过的几步对得上（被数据库拒绝、撤销、整批回滚、清空再生成）",
@@ -3383,7 +3393,7 @@ def main() -> int:
             print(("✓ " if ok else "✗ ") + name + (f"（{detail}）" if not ok else ""))
             if not ok:
                 failures += 1
-        for name, ok, detail in verify_generate(db_path):
+        for name, ok, detail in verify_generate(db_path, bool(fixtures)):
             print(("✓ " if ok else "✗ ") + name + (f"（{detail}）" if not ok else ""))
             if not ok:
                 failures += 1
@@ -3470,7 +3480,7 @@ def main() -> int:
             )
 
         # 自定义菜单：不能有"关闭窗口"（⌘W 留给关闭标签），"编辑"菜单必须在
-        menus = menu_items()
+        menus = menu_items(app)
         if menus is None:
             print("？ 应用菜单未验证：读不到菜单栏（通常是没有给终端辅助功能权限）")
         else:
@@ -3491,9 +3501,6 @@ def main() -> int:
         server.shutdown()
         if state["channel_server"] is not None:
             state["channel_server"].shutdown()
-        leftovers = kill_leftovers()
-        if leftovers:
-            print(f"收尾：结束了残留的应用进程 {leftovers}")
         if not data_dir_existed:
             print(f"收尾：{remove_data_dir_if_empty()}")
         shutil.rmtree(work, ignore_errors=True)

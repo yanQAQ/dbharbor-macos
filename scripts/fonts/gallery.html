@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DBHarbor · 图标与字标</title>
+  <style>
+    @font-face {
+      font-family: Display;
+      src: url("data:font/woff2;base64,@DISPLAY@");
+    }
+    @font-face {
+      font-family: Symbols;
+      src: url("data:font/woff2;base64,@SYMBOLS@");
+    }
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      --bg: #0d1017;
+      --fg: #e5ebf5;
+      --mute: #99a6be;
+      --hit: #ff844b;
+      --panel: #a7bec80f;
+
+      --size: 28px;
+      color-scheme: dark;
+    }
+    :root.light {
+      --bg: #f6f8fc;
+      --fg: #182031;
+      --mute: #53617a;
+      --hit: #c2420b;
+      --panel: #fff9;
+
+      color-scheme: light;
+    }
+    body {
+      background:
+        radial-gradient(ellipse at 94% 0%, #ff641216, transparent 36%),
+        radial-gradient(ellipse at 4% 8%, #5885ff14, transparent 47%), var(--bg);
+      color: var(--fg);
+      font:
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      margin: 0;
+      min-height: 100vh;
+    }
+    main {
+      max-width: 1440px;
+      margin: auto;
+      padding: clamp(18px, 4vw, 58px);
+    }
+    header,
+    aside,
+    nav,
+    footer {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+    }
+    h1 {
+      font: normal 52px/1.16 Display;
+      letter-spacing: -0.026em;
+      margin: 0;
+    }
+    h1 span {
+      color: var(--hit);
+      margin-left: 4px;
+    }
+    p {
+      margin: 6px 0 0;
+      color: var(--mute);
+      font:
+        500 12px/1.5 ui-monospace,
+        monospace;
+      letter-spacing: 0.08em;
+    }
+    nav,
+    button {
+      background: var(--panel);
+      border: 0;
+      color: var(--fg);
+      border-radius: 13px;
+    }
+    nav {
+      padding: 4px;
+      gap: 2px;
+    }
+    button {
+      height: 42px;
+      padding: 0 17px;
+      cursor: pointer;
+      font: inherit;
+    }
+    nav button {
+      height: 34px;
+      padding: 0 14px;
+      font:
+        500 13px ui-monospace,
+        monospace;
+      background: none;
+      color: var(--mute);
+      border-radius: 10px;
+    }
+    button:hover {
+      color: var(--hit);
+    }
+    button[aria-pressed="true"] {
+      background: #ff762823;
+      color: var(--hit);
+    }
+    section {
+      margin: 34px auto 24px;
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 6px;
+    }
+    .entry {
+      height: 84px;
+      min-width: 0;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 7px;
+      border-radius: 15px;
+      outline-offset: -2px;
+      color: var(--fg);
+      background: none;
+      position: relative;
+    }
+    .entry:is(:hover, :focus-visible) {
+      background: var(--panel);
+      color: var(--hit);
+    }
+    .entry:is(:hover, :focus-visible) small {
+      color: var(--fg);
+    }
+    .entry:nth-child(-n + 7) i {
+      color: var(--hit);
+    }
+    i {
+      display: grid;
+      place-items: center;
+      font: normal var(--size)/1 Symbols;
+      height: 32px;
+    }
+    i::before,
+    i::after {
+      grid-area: 1/1;
+      content: attr(data-ink);
+    }
+    i::after {
+      content: attr(data-tone);
+      opacity: 0.24;
+    }
+    small {
+      font:
+        11px/1.3 ui-monospace,
+        monospace;
+      color: var(--mute);
+    }
+    footer {
+      min-height: 24px;
+      color: var(--mute);
+      font-size: 13px;
+    }
+    output {
+      font:
+        13px ui-monospace,
+        monospace;
+      color: var(--hit);
+    }
+    @media (max-width: 1100px) {
+      section {
+        grid-template-columns: repeat(8, 1fr);
+      }
+    }
+    @media (max-width: 690px) {
+      section {
+        grid-template-columns: repeat(5, 1fr);
+      }
+      nav button {
+        padding: 0 8px;
+      }
+      aside {
+        gap: 8px;
+      }
+      h1 {
+        font-size: 40px;
+      }
+    }
+    @media (max-width: 440px) {
+      section {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <h1>DBHarbor<span>_</span></h1>
+        <p>HARBOR SYMBOLS · <b id="count"></b> ICONS</p>
+      </div>
+      <aside>
+        <nav aria-label="图标大小">
+          <button aria-pressed="false">14px</button>
+          <button aria-pressed="false">16px</button>
+          <button aria-pressed="false">20px</button>
+          <button aria-pressed="true">28px</button>
+        </nav>
+        <button id="theme">浅色背景</button>
+      </aside>
+    </header>
+    <section aria-label="图标字形"></section>
+    <footer><span>将指针移到图标上或选中它，查看名称与双层码位。</span><output></output></footer>
+  </main>
+  <script type="application/json" id="data">
+    @DATA@
+  </script>
+  <script>
+    const items = JSON.parse(document.querySelector("#data").textContent);
+    const grid = document.querySelector("section");
+    const root = document.documentElement;
+    const theme = document.querySelector("#theme");
+    document.querySelector("#count").textContent = items.length;
+    const glyph = (hex) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : "");
+    for (const { name, code, shade } of items) {
+      const item = document.createElement("div");
+      item.tabIndex = 0;
+      item.className = "entry";
+      const label = name + " · U+" + code + (shade ? " + U+" + shade : "");
+      item.title = label;
+      item.setAttribute("aria-label", label);
+      const icon = document.createElement("i");
+      icon.setAttribute("aria-hidden", "true");
+      icon.dataset.ink = glyph(code);
+      icon.dataset.tone = glyph(shade);
+      const legend = document.createElement("small");
+      legend.textContent = code;
+      const inspect = () => {
+        document.querySelector("output").value = label;
+      };
+      item.onpointerenter = item.onfocus = item.onclick = inspect;
+      item.append(icon, legend);
+      grid.append(item);
+    }
+    for (const size of document.querySelectorAll("nav button")) {
+      size.onclick = () => {
+        document.querySelector("nav [aria-pressed=true]").setAttribute("aria-pressed", "false");
+        size.setAttribute("aria-pressed", "true");
+        root.style.setProperty("--size", size.textContent);
+      };
+    }
+    theme.onclick = () => {
+      theme.textContent = root.classList.toggle("light") ? "深色背景" : "浅色背景";
+    };
+  </script>
+</html>

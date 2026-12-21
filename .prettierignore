@@ -1,0 +1,13 @@
+# 构建产物与生成文件
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# 依赖
+node_modules/
+
+# 二进制图标与锁文件（格式由工具决定）
+src-tauri/icons/*.png
+src-tauri/icons/*.icns
+src-tauri/icons/*.ico
+pnpm-lock.yaml

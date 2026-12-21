@@ -1,0 +1,43 @@
+# 依赖
+node_modules/
+
+# 前端构建产物
+dist/
+
+# Rust / Tauri 构建产物与生成文件
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# 系统文件
+.DS_Store
+
+# 日志
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# 环境变量与密钥（绝不提交）
+.env
+.env.*
+!.env.example
+
+# 测试与调试产物
+test-results/
+screenshots/
+output/
+
+# 本地笔记和私有构建文件
+MEMORY.md
+docs/PLAN.md
+*.p8
+*.p12
+*.pem
+*.key
+*.sqlite
+*.sqlite3
+*.db
+*.dmg
+*.app/
+
+# Python 脚本的缓存（scripts/smoke.py）
+__pycache__/

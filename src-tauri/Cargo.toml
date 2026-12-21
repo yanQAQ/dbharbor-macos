@@ -1,0 +1,109 @@
+[package]
+name = "dbharbor"
+version = "1.1.0"
+description = "DBHarbor — Mac 专业数据库管理工具，内置可配置 AI 助手与数据安全闸门"
+authors = ["yanQAQ"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "dbharbor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+# hooks：用进度回调实现 SQLite 的语句超时（它自己没有这个机制）
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
+# 浮点数在线上用最短可往返的十进制文本传输（JS 的 Number 无法无损承载 i64）
+ryu = "1"
+memchr = "2"
+itoa = "1"
+serde = { version = "1", features = ["derive"] }
+# raw_value：导入 JSON 时逐个对象取出"值的原文"——数字照文件里的写法给数据库，不经浮点、不丢精度
+serde_json = { version = "1", features = ["raw_value"] }
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2"
+uuid = { version = "1", features = ["v4"] }
+
+# ---- P2：服务型数据库、TLS、SSH 隧道 ----
+# Tauri 的异步命令本身就跑在 tokio 上；驱动直接复用这个运行时，不另起一个。
+tokio = { version = "1", features = ["rt", "io-util", "net", "time", "sync", "macros"] }
+async-trait = "0.1"
+# 两个服务型驱动的 TLS 统一用 rustls（ring 后端）：不依赖系统 OpenSSL，macOS 与 Linux 行为一致
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# Redis 驱动直接复用 rustls 0.23 + ring 做异步 TLS（已在依赖树里，不拉取 aws-lc-rs）
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# MongoDB 驱动：钉住 3.10.2（rustls-tls 走 ring，不拉取 aws-lc-rs 与 OpenSSL；传输层复用 Link + TlsBridge）
+mongodb = { version = "=3.10.2", default-features = false, features = ["compat-3-3-0", "rustls-tls", "bson-3"] }
+bson = { version = "3.1", features = ["serde_json-1", "serde"] }
+# SQL Server（TDS 7.3+）纯 Rust 异步驱动：rustls 走 ring，零 OpenSSL / cmake，传输层经 tokio-util compat 复用 Link
+tiberius = { version = "0.12", default-features = false, features = ["tds73", "rustls", "chrono"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+# "必填"模式下校验证书用的公共根证书（Mozilla 集合）：不依赖操作系统的信任库，各平台行为一致
+webpki-roots = "1"
+rustls-pemfile = "2"
+# TCP 保活：tokio-postgres 不提供这个选项，自己在建好的连接上设置
+socket2 = "0.6"
+# 解析 SSH 主机密钥指纹（base64）；russh 已经依赖它
+data-encoding = "2"
+# tokio-postgres 的结果流实现了 futures 的 Stream：整表快照逐批读、随时停，要直接用到这个特征
+futures-core = "0.3"
+# array-impls：内省结果里有 text[]（索引的列清单）
+tokio-postgres = { version = "0.7", features = ["array-impls"] }
+tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
+# 代码里按 `mysql::` 引用（crate 自己的名字是 mysql_async）
+mysql = { package = "mysql_async", version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "ring", "tls12"] }
+# 纯 Rust 的 SSH 客户端。默认特性里的 aws-lc-rs 换成 ring，与 rustls 用同一个密码学后端
+russh = { version = "0.66", default-features = false, features = [
+    "ring", "flate2", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "kex-mlkem", "kex-mlkem-nistp",
+    "key-ecdsa", "key-mldsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
+
+# ---- P3：安全闸门 ----
+# SQL 文本按方言解析，用来逐条分类与分级；解析不了的一律按最高风险处理（fail-closed）。
+# 默认特性带递归保护：深嵌套的输入靠 stacker 扩栈，不会把栈打穿。
+sqlparser = "0.64"
+# 整表快照用 gzip 压缩的 NDJSON 存盘（纯 Rust 后端，russh 已经依赖它）
+flate2 = "1"
+
+# ---- P5：AI 渠道 ----
+# AI 渠道的 HTTP 请求全部在 Rust 侧发出：API Key 从钥匙串出来后只在这里的内存里待过，
+# 不经过 WebView。TLS 用 rustls 的 ring 后端和 Mozilla 根证书，与数据库驱动同一套；
+# system-proxy：跟随系统的代理设置（也可在渠道里单独指定）。
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "system-proxy", "stream"] }
+# 逐段读取流式响应（reqwest 的 bytes_stream 是一个 Stream）
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# 每日预算按本地日期结算（标准库里拿不到本地时区）
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# 数据库密码等凭据只存 macOS 钥匙串。只在 macOS 上链接原生密钥库：
+# CI 跑在 Ubuntu 上，那里没有可用的用户密钥库，由 vault::secrets 里的进程内实现顶替。
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# 导入时打开用户选的文件不停等（O_NONBLOCK）：先查再打开的话，中间被换成管道就会卡在打开上。只取这一个常量，
+# 不调用任何函数。标准库没有给出这个标志的可移植写法。
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "io-util", "net", "time", "sync"] }
+
+[lints.rust]
+# 安全闸门是本项目的核心，后端不允许出现 unsafe。
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+incremental = false

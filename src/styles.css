@@ -1,0 +1,133 @@
+@import "tailwindcss";
+@import "./app/shell.css";
+@import "./features/home/home.css";
+@import "./type.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
+  --color-brand: #d54a14;
+  --color-brand-hover: #bd3c0c;
+  --color-neutral-50: #f7f9fc;
+  --color-neutral-100: #f1f4f9;
+  --color-neutral-200: #e8ecf2;
+  --color-neutral-300: #dbe1eb;
+  --color-neutral-400: #96a1b4;
+  --color-neutral-500: #687489;
+  --color-neutral-600: #485569;
+  --color-neutral-700: #384356;
+  --color-neutral-800: #222833;
+  --color-neutral-900: #171c26;
+  --color-neutral-950: #10141c;
+}
+
+/* 根背景不依赖 JS：系统暗色且未显式指定浅色时直接用暗色，避免启动闪白 */
+html {
+  height: 100%;
+  background-color: #f2f5fa;
+  color-scheme: light;
+}
+
+html.dark {
+  background-color: #10141c;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not(.light) {
+    background-color: #10141c;
+    color-scheme: dark;
+  }
+}
+
+/*
+ * SQL 编辑器的配色。CodeMirror 的样式由 JS 生成，只能引用变量；
+ * 明暗两套的切换条件与上面的根背景保持一致。
+ */
+html {
+  --cm-bg: #ffffff;
+  --cm-fg: #1e2530;
+  --cm-gutter: #878580;
+  --cm-active: #f5f7fb;
+  --cm-cursor: #1e2530;
+  --cm-selection: rgba(213, 86, 24, 0.18);
+  --cm-matching: #ffe2ca;
+  --cm-border: #e5e5e5;
+  --cm-error: #dc2626;
+  --cm-write: #f59e0b;
+  --cm-current: rgba(213, 86, 24, 0.07);
+  --sql-keyword: #7c3aed;
+  --sql-string: #15803d;
+  --sql-number: #b45309;
+  --sql-comment: #878580;
+  --sql-builtin: #0369a1;
+  --sql-function: #bd470d;
+  --sql-type: #0f766e;
+  --sql-operator: #525252;
+}
+
+html.dark {
+  --cm-bg: #10141c;
+  --cm-fg: #e5e5e5;
+  --cm-gutter: #737373;
+  --cm-active: #1e2530;
+  --cm-cursor: #e5e5e5;
+  --cm-selection: rgba(248, 143, 83, 0.3);
+  --cm-matching: rgba(248, 143, 83, 0.22);
+  --cm-border: #293140;
+  --cm-error: #f87171;
+  --cm-write: #fbbf24;
+  --cm-current: rgba(248, 143, 83, 0.09);
+  --sql-keyword: #c4b5fd;
+  --sql-string: #86efac;
+  --sql-number: #fcd34d;
+  --sql-comment: #737373;
+  --sql-builtin: #7dd3fc;
+  --sql-function: #93c5fd;
+  --sql-type: #5eead4;
+  --sql-operator: #878580;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not(.light) {
+    --cm-bg: #10141c;
+    --cm-fg: #e5e5e5;
+    --cm-gutter: #737373;
+    --cm-active: #1e2530;
+    --cm-cursor: #e5e5e5;
+    --cm-selection: rgba(248, 143, 83, 0.3);
+    --cm-matching: rgba(248, 143, 83, 0.22);
+    --cm-border: #293140;
+    --cm-error: #f87171;
+    --cm-write: #fbbf24;
+    --cm-current: rgba(248, 143, 83, 0.09);
+    --sql-keyword: #c4b5fd;
+    --sql-string: #86efac;
+    --sql-number: #fcd34d;
+    --sql-comment: #737373;
+    --sql-builtin: #7dd3fc;
+    --sql-function: #93c5fd;
+    --sql-type: #5eead4;
+    --sql-operator: #878580;
+  }
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  cursor: default;
+}
+
+#root {
+  height: 100%;
+}

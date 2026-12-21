@@ -1,0 +1,9 @@
+# 仅对本项目生效：crates.io 在国内网络下经常连不上，改用中科大镜像。
+# 不想用镜像时删除本文件即可，不影响全局 cargo 配置。
+# CI 在 GitHub 机房运行，会先移除本文件再构建（那边直连 crates.io 更快）。
+
+[source.crates-io]
+replace-with = "ustc"
+
+[source.ustc]
+registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"

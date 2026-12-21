@@ -1,0 +1,75 @@
+@font-face {
+  font-family: "Harbor Symbols";
+  src: url("./assets/fonts/HarborSymbols.woff2") format("woff2");
+  font-display: block;
+}
+@font-face {
+  font-family: "Harbor Display";
+  src: url("./assets/fonts/HarborDisplay.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* 工具栏用尺寸工具类，主导航与工作台用 size 属性。字形始终按容器宽度排版。 */
+@layer base {
+  .harbor-icon {
+    container-type: inline-size;
+    position: relative;
+    display: inline-block;
+    flex: none;
+    width: var(--icon-size);
+    height: var(--icon-size);
+    vertical-align: middle;
+    pointer-events: none;
+    user-select: none;
+  }
+}
+.harbor-icon::before,
+.harbor-icon::after {
+  position: absolute;
+  inset: 0;
+  font: normal var(--icon-size)/1 "Harbor Symbols";
+  font-size: 100cqw;
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+  text-align: center;
+  letter-spacing: 0;
+  text-indent: 0;
+}
+.harbor-icon::before {
+  content: attr(data-symbol);
+}
+.harbor-icon[data-shade]::after {
+  content: attr(data-shade);
+  opacity: 0.22;
+}
+.harbor-icon[data-solid]::after {
+  opacity: 1;
+}
+.harbor .rail-link[aria-current="page"] .harbor-icon::after {
+  opacity: 0.38;
+}
+
+.logo-slot button span,
+.scene-copy h1 {
+  font-family:
+    "Harbor Display",
+    -apple-system,
+    "Helvetica Neue",
+    sans-serif;
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: -0.026em;
+}
+.harbor :is(button, input, select) {
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-heading h2:lang(zh-CN),
+.rail-link:lang(zh-CN) {
+  letter-spacing: 0.015em;
+}
+.cm-content,
+.cm-gutters,
+.harbor .font-mono {
+  font-variant-ligatures: none;
+  font-variant-numeric: tabular-nums slashed-zero;
+}

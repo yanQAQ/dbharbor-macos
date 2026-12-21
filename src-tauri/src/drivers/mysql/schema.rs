@@ -1,0 +1,609 @@
+//! MySQL / MariaDB 的结构内省：对象列表、列 / 主键 / 索引 / 外键，以及 DDL（`SHOW CREATE`）。
+//!
+//! 对象名带库名（`shop.users`）。MySQL 的索引名只在表内唯一，所以对象列表里的索引名写成
+//! `库.表.索引`。没有主键的表没法可靠地定位一行，当作不可编辑。
+
+use mysql::{prelude::Queryable, Conn};
+
+use super::{error::classify, text_column};
+use crate::{
+    drivers::{
+        grid::{ColumnSql, RowLocator},
+        session::OpError,
+        CellKind, ColumnExtras, DbObject, Dialect, ForeignKey, ObjectKind, SchemaEntry,
+        TableColumn, TableIndex, TableStructure,
+    },
+    error::{AppError, ErrorCode},
+};
+
+/// 系统自带的库，不列出来。
+const SYSTEM_SCHEMAS: &str = "('information_schema', 'mysql', 'performance_schema', 'sys')";
+
+/// 列在 SQL 里怎么引用，以及怎么变成单元格。
+pub(crate) struct TableColumns {
+    /// 已经引用好的 `库.表`。
+    pub qualified: String,
+    pub sql: Vec<ColumnSql>,
+    pub locator: RowLocator,
+    /// 每个输出列的非空值是什么类型。
+    pub kinds: Vec<CellKind>,
+}
+
+fn invalid(message: impl Into<String>) -> OpError {
+    OpError::fatal(AppError::new(ErrorCode::Validation, message))
+}
+
+fn not_found(object: &DbObject) -> OpError {
+    OpError::fatal(AppError::new(
+        ErrorCode::NotFound,
+        format!("找不到对象「{}」的定义", object.name),
+    ))
+}
+
+/// 空间数据类型（读出来是 WKT 文本；写回要经过 `ST_GeomFromText`，网格暂不支持）。
+pub(crate) fn is_spatial(data_type: &str) -> bool {
+    matches!(
+        data_type.to_ascii_lowercase().as_str(),
+        "geometry"
+            | "point"
+            | "linestring"
+            | "polygon"
+            | "multipoint"
+            | "multilinestring"
+            | "multipolygon"
+            | "geometrycollection"
+    )
+}
+
+/// 把 `库.表` 拆开。名字的第一段是库，其余都是表名。
+pub(crate) fn split_name(name: &str) -> Result<(&str, &str), OpError> {
+    name.split_once('.')
+        .ok_or_else(|| invalid(format!("请带上库名，例如 dbharbor.{name}")))
+}
+
+/// 引用好的 `库`.`表`。
+pub(crate) fn quoted(name: &str) -> Result<String, OpError> {
+    let (schema, table) = split_name(name)?;
+    Ok(format!(
+        "{}.{}",
+        Dialect::Mysql.quote_ident(schema),
+        Dialect::Mysql.quote_ident(table)
+    ))
+}
+
+async fn rows<P>(conn: &mut Conn, sql: &str, params: P) -> Result<Vec<mysql::Row>, OpError>
+where
+    P: Into<mysql::Params> + Send,
+{
+    conn.exec(sql, params)
+        .await
+        .map_err(|err| classify(err, "读取结构"))
+}
+
+/// 这一列在 SELECT / ORDER BY / 筛选里的表达式，以及单元格的类型。
+///
+/// 取值一律让服务器转成文本：普通类型 `CAST(col AS CHAR)`，二进制 `HEX(col)`，空间数据 `ST_AsText(col)`，
+/// 与 mysql 客户端看到的一致，写回时也按这套文本解析。排序尽量用列本身（整数按数值次序），
+/// 但文本写法与原生次序不一致的类型（JSON、ENUM、SET、空间数据）按文本排，游标比较才对得上。
+fn column_exprs(column: &RawColumn) -> (CellKind, String, String, Option<String>) {
+    let ident = Dialect::Mysql.quote_ident(&column.name);
+    let cast = format!("CAST({ident} AS CHAR)");
+    let unsigned = column.column_type.to_ascii_lowercase().contains("unsigned");
+    // MariaDB 里 JSON 只是带 json_valid 检查的 LONGTEXT，DATA_TYPE 给的就是 longtext：按文本处理，与服务器自己的说法一致
+    let data_type = column.data_type.to_ascii_lowercase();
+    let (kind, select, order, text): (CellKind, String, String, Option<String>) = match data_type
+        .as_str()
+    {
+        "binary" | "varbinary" | "blob" | "tinyblob" | "mediumblob" | "longblob" => {
+            let hex = format!("HEX({ident})");
+            (CellKind::Bytes, hex.clone(), ident.clone(), Some(hex))
+        }
+        // BIT 按整数取：CAST 成 CHAR 得到的是原始字节，不是数字
+        "bit" => {
+            let digits = format!("CAST({ident} AS UNSIGNED)");
+            (CellKind::Uint, digits.clone(), ident.clone(), Some(digits))
+        }
+        "json" => (CellKind::Json, cast.clone(), cast.clone(), None),
+        "enum" | "set" => (CellKind::Text, cast.clone(), cast.clone(), None),
+        _ if is_spatial(&data_type) => {
+            let wkt = format!("ST_AsText({ident})");
+            (CellKind::Text, wkt.clone(), wkt.clone(), Some(wkt))
+        }
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" => {
+            let kind = if unsigned {
+                CellKind::Uint
+            } else {
+                CellKind::Int
+            };
+            (kind, cast.clone(), ident.clone(), Some(cast))
+        }
+        "year" => (CellKind::Int, cast.clone(), ident.clone(), Some(cast)),
+        "decimal" | "numeric" => (CellKind::Numeric, cast.clone(), ident.clone(), Some(cast)),
+        "float" | "double" => (CellKind::Float, cast.clone(), ident.clone(), Some(cast)),
+        "date" => (CellKind::Date, cast.clone(), ident.clone(), Some(cast)),
+        // TIME 可以是负数，也可以超过 24 小时（838:59:59），按文本处理
+        "time" => (CellKind::Text, cast.clone(), ident.clone(), Some(cast)),
+        "datetime" | "timestamp" => (CellKind::DateTime, cast.clone(), ident.clone(), Some(cast)),
+        _ => (CellKind::Text, ident.clone(), ident.clone(), None),
+    };
+    (kind, select, order, text)
+}
+
+struct RawColumn {
+    name: String,
+    default_value: Option<String>,
+    nullable: bool,
+    data_type: String,
+    column_type: String,
+    extra: String,
+    generation: Option<String>,
+    comment: String,
+    /// 列自己的排序规则；非文本的列是 `None`。
+    collation: Option<String>,
+}
+
+struct RawIndex {
+    name: String,
+    unique: bool,
+    columns: Vec<String>,
+}
+
+const COLUMN_SQL: &str =
+    "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, \
+         EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, COLLATION_NAME \
+     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+     ORDER BY ORDINAL_POSITION";
+
+const INDEX_SQL: &str =
+    "SELECT INDEX_NAME, CAST(NON_UNIQUE AS CHAR), CAST(SEQ_IN_INDEX AS CHAR), COLUMN_NAME \
+     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+     ORDER BY INDEX_NAME, SEQ_IN_INDEX";
+
+const FOREIGN_KEY_SQL: &str =
+    "SELECT COLUMN_NAME, CAST(ORDINAL_POSITION AS CHAR), REFERENCED_TABLE_SCHEMA, \
+         REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
+     FROM information_schema.KEY_COLUMN_USAGE \
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
+     ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION";
+
+pub(crate) async fn list_objects(conn: &mut Conn) -> Result<Vec<DbObject>, OpError> {
+    let mut objects = Vec::new();
+
+    let tables = rows(
+        conn,
+        &format!(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA NOT IN {SYSTEM_SCHEMAS} AND TABLE_TYPE IN ('BASE TABLE', 'VIEW') \
+             ORDER BY TABLE_SCHEMA, TABLE_NAME"
+        ),
+        (),
+    )
+    .await?;
+    for row in &tables {
+        let schema = text_column(row, 0)?.unwrap_or_default();
+        let name = text_column(row, 1)?.unwrap_or_default();
+        let kind = match text_column(row, 2)?.as_deref() {
+            Some("VIEW") => ObjectKind::View,
+            _ => ObjectKind::Table,
+        };
+        objects.push(DbObject {
+            kind,
+            name: format!("{schema}.{name}"),
+            table: None,
+            signature: None,
+        });
+    }
+
+    // 系统表（mysql.user 这类）上也有索引，只列用户表上的
+    let indexes = rows(
+        conn,
+        &format!(
+            "SELECT s.TABLE_SCHEMA, s.TABLE_NAME, s.INDEX_NAME FROM information_schema.STATISTICS s \
+             WHERE s.TABLE_SCHEMA NOT IN {SYSTEM_SCHEMAS} AND s.INDEX_NAME <> 'PRIMARY' \
+               AND EXISTS (SELECT 1 FROM information_schema.TABLES t \
+                           WHERE t.TABLE_SCHEMA = s.TABLE_SCHEMA AND t.TABLE_NAME = s.TABLE_NAME \
+                             AND t.TABLE_TYPE = 'BASE TABLE') \
+             GROUP BY s.TABLE_SCHEMA, s.TABLE_NAME, s.INDEX_NAME \
+             ORDER BY s.TABLE_SCHEMA, s.TABLE_NAME, s.INDEX_NAME"
+        ),
+        (),
+    )
+    .await?;
+    for row in &indexes {
+        let schema = text_column(row, 0)?.unwrap_or_default();
+        let table = text_column(row, 1)?.unwrap_or_default();
+        let index = text_column(row, 2)?.unwrap_or_default();
+        objects.push(DbObject {
+            kind: ObjectKind::Index,
+            name: format!("{schema}.{table}.{index}"),
+            table: Some(format!("{schema}.{table}")),
+            signature: None,
+        });
+    }
+
+    let triggers = rows(
+        conn,
+        &format!(
+            "SELECT TRIGGER_SCHEMA, TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS \
+             WHERE TRIGGER_SCHEMA NOT IN {SYSTEM_SCHEMAS} \
+             ORDER BY TRIGGER_SCHEMA, EVENT_OBJECT_TABLE, TRIGGER_NAME"
+        ),
+        (),
+    )
+    .await?;
+    for row in &triggers {
+        let schema = text_column(row, 0)?.unwrap_or_default();
+        let trigger = text_column(row, 1)?.unwrap_or_default();
+        let table = text_column(row, 2)?.unwrap_or_default();
+        objects.push(DbObject {
+            kind: ObjectKind::Trigger,
+            name: format!("{schema}.{trigger}"),
+            table: Some(format!("{schema}.{table}")),
+            signature: None,
+        });
+    }
+
+    let routines = rows(
+        conn,
+        &format!(
+            "SELECT ROUTINE_SCHEMA, ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES \
+             WHERE ROUTINE_SCHEMA NOT IN {SYSTEM_SCHEMAS} \
+               AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE') \
+             ORDER BY ROUTINE_SCHEMA, ROUTINE_TYPE, ROUTINE_NAME"
+        ),
+        (),
+    )
+    .await?;
+    for row in &routines {
+        let schema = text_column(row, 0)?.unwrap_or_default();
+        let name = text_column(row, 1)?.unwrap_or_default();
+        let kind = match text_column(row, 2)?.as_deref() {
+            Some("PROCEDURE") => ObjectKind::Procedure,
+            _ => ObjectKind::Function,
+        };
+        objects.push(DbObject {
+            kind,
+            name: format!("{schema}.{name}"),
+            table: None,
+            signature: None,
+        });
+    }
+    Ok(objects)
+}
+
+/// 全部表与视图的列名，补全用。与 `list_objects` 列出的是同一批表和视图。
+pub(crate) async fn completion_schema(conn: &mut Conn) -> Result<Vec<SchemaEntry>, OpError> {
+    let found = rows(
+        conn,
+        &format!(
+            "SELECT t.TABLE_SCHEMA, t.TABLE_NAME, t.TABLE_TYPE, c.COLUMN_NAME \
+             FROM information_schema.TABLES t \
+             LEFT JOIN information_schema.COLUMNS c \
+               ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME \
+             WHERE t.TABLE_SCHEMA NOT IN {SYSTEM_SCHEMAS} AND t.TABLE_TYPE IN ('BASE TABLE', 'VIEW') \
+             ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME, c.ORDINAL_POSITION"
+        ),
+        (),
+    )
+    .await?;
+    let mut entries: Vec<SchemaEntry> = Vec::new();
+    for row in &found {
+        let schema = text_column(row, 0)?.unwrap_or_default();
+        let name = format!("{schema}.{}", text_column(row, 1)?.unwrap_or_default());
+        match entries.last_mut() {
+            // 结果按表排好了：同一张表的列连在一起
+            Some(entry) if entry.name == name => {}
+            _ => entries.push(SchemaEntry {
+                kind: match text_column(row, 2)?.as_deref() {
+                    Some("VIEW") => ObjectKind::View,
+                    _ => ObjectKind::Table,
+                },
+                name,
+                columns: Vec::new(),
+            }),
+        }
+        if let Some(column) = text_column(row, 3)? {
+            entries
+                .last_mut()
+                .expect("上面刚推进去一张表")
+                .columns
+                .push(column);
+        }
+    }
+    Ok(entries)
+}
+
+/// 当前库名：不带库名的表名默认在它下面（补全按它找表）。没有选中库时是 `None`。
+pub(crate) async fn default_schema(conn: &mut Conn) -> Result<Option<String>, OpError> {
+    let found = rows(conn, "SELECT DATABASE()", ()).await?;
+    match found.first() {
+        Some(row) => Ok(text_column(row, 0)?.filter(|name| !name.is_empty())),
+        None => Ok(None),
+    }
+}
+
+/// 读出一张表（或视图）的结构，顺带算好网格里各列的引用方式。
+pub(crate) async fn table_columns(
+    conn: &mut Conn,
+    table: &str,
+) -> Result<(TableStructure, TableColumns), OpError> {
+    let (schema, name) = split_name(table)?;
+    let missing = || {
+        OpError::fatal(AppError::new(
+            ErrorCode::NotFound,
+            format!("数据库里没有叫「{table}」的表或视图"),
+        ))
+    };
+    let kind_row = rows(
+        conn,
+        "SELECT TABLE_TYPE, TABLE_COLLATION FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+        (schema.to_string(), name.to_string()),
+    )
+    .await?;
+    let kind = match kind_row.first() {
+        Some(row) if text_column(row, 0)?.as_deref() == Some("VIEW") => ObjectKind::View,
+        Some(_) => ObjectKind::Table,
+        None => return Err(missing()),
+    };
+    // 表自己的排序规则：列的排序规则与它不同，说明列带着自己的（重写列的定义时不写回去就会丢）
+    let table_collation = kind_row
+        .first()
+        .map(|row| text_column(row, 1))
+        .transpose()?
+        .flatten()
+        .filter(|collation| !collation.is_empty());
+
+    let params = (schema.to_string(), name.to_string());
+    let column_rows = rows(conn, COLUMN_SQL, params.clone()).await?;
+    if column_rows.is_empty() {
+        return Err(missing());
+    }
+    let raw: Vec<RawColumn> = column_rows
+        .iter()
+        .map(|row| {
+            Ok(RawColumn {
+                name: text_column(row, 0)?.unwrap_or_default(),
+                // MariaDB 把"默认值是 NULL"写成字符串 NULL；MySQL 给的是真正的 NULL
+                default_value: text_column(row, 1)?.filter(|default| default != "NULL"),
+                nullable: text_column(row, 2)?.as_deref() == Some("YES"),
+                data_type: text_column(row, 3)?.unwrap_or_default(),
+                column_type: text_column(row, 4)?.unwrap_or_default(),
+                extra: text_column(row, 5)?.unwrap_or_default(),
+                generation: text_column(row, 6)?,
+                comment: text_column(row, 7)?.unwrap_or_default(),
+                collation: text_column(row, 8)?,
+            })
+        })
+        .collect::<Result<_, OpError>>()?;
+
+    // 索引：一行是"索引的一列"，按名字归并；次序就是列在索引里的次序
+    let mut indexes: Vec<RawIndex> = Vec::new();
+    for row in &rows(conn, INDEX_SQL, params.clone()).await? {
+        let index_name = text_column(row, 0)?.unwrap_or_default();
+        let unique = text_column(row, 1)?.as_deref() == Some("0");
+        let position: usize = text_column(row, 2)?
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(1);
+        let column = text_column(row, 3)?.unwrap_or_default();
+        let index = match indexes
+            .iter_mut()
+            .position(|index| index.name == index_name)
+        {
+            Some(found) => &mut indexes[found],
+            None => {
+                indexes.push(RawIndex {
+                    name: index_name,
+                    unique,
+                    columns: Vec::new(),
+                });
+                indexes.last_mut().expect("刚放进去的索引")
+            }
+        };
+        // 行已经按 SEQ_IN_INDEX 排好；位置只用来兜底（表达式索引的列名可能为空）
+        if index.columns.len() < position {
+            index.columns.resize(position, String::new());
+        }
+        index.columns[position - 1] = column;
+    }
+
+    let primary_key: Vec<String> = indexes
+        .iter()
+        .find(|index| index.name == "PRIMARY")
+        .map(|index| index.columns.clone())
+        .unwrap_or_default();
+
+    let foreign_keys: Vec<ForeignKey> = rows(conn, FOREIGN_KEY_SQL, params.clone())
+        .await?
+        .iter()
+        .map(|row| {
+            let referenced_schema = text_column(row, 2)?.unwrap_or_default();
+            let referenced_table = text_column(row, 3)?.unwrap_or_default();
+            Ok(ForeignKey {
+                column: text_column(row, 0)?.unwrap_or_default(),
+                references_table: format!("{referenced_schema}.{referenced_table}"),
+                references_column: text_column(row, 4)?,
+            })
+        })
+        .collect::<Result<_, OpError>>()?;
+
+    let is_table = kind == ObjectKind::Table;
+    let key_columns = (!primary_key.is_empty()).then(|| primary_key.clone());
+    let structure = TableStructure {
+        kind,
+        columns: raw
+            .iter()
+            .map(|column| {
+                let mut meta = TableColumn {
+                    name: column.name.clone(),
+                    declared_type: column.column_type.clone(),
+                    nullable: column.nullable,
+                    primary_key: false,
+                    primary_key_position: 0,
+                    default_value: column.default_value.clone(),
+                    generated: is_generated(&column.generation),
+                    extras: column_extras(column, table_collation.as_deref()),
+                };
+                if let Some(position) = primary_key.iter().position(|key| *key == column.name) {
+                    meta.primary_key = true;
+                    meta.primary_key_position = position as i64 + 1;
+                }
+                meta
+            })
+            .collect(),
+        indexes: indexes
+            .iter()
+            .filter(|_| is_table)
+            .map(|index| TableIndex {
+                name: index.name.clone(),
+                unique: index.unique,
+                origin: if index.name == "PRIMARY" {
+                    "pk".to_string()
+                } else if index.unique {
+                    "u".to_string()
+                } else {
+                    "c".to_string()
+                },
+                columns: index.columns.iter().map(|c| Some(c.clone())).collect(),
+            })
+            .collect(),
+        foreign_keys,
+        key_columns: key_columns.clone(),
+        editable: key_columns.is_some(),
+        autoincrement: raw
+            .iter()
+            .any(|column| column.extra.contains("auto_increment")),
+    };
+
+    let mut sql = Vec::with_capacity(raw.len());
+    let mut kinds = Vec::with_capacity(raw.len());
+    for column in &raw {
+        let (kind, select, order, text) = column_exprs(column);
+        sql.push(ColumnSql {
+            select,
+            order,
+            text,
+        });
+        kinds.push(kind);
+    }
+    let locator = match key_columns.as_deref() {
+        Some(keys) => {
+            let indexes = keys
+                .iter()
+                .map(|key| {
+                    raw.iter()
+                        .position(|column| &column.name == key)
+                        .ok_or_else(|| invalid(format!("主键列「{key}」不在列清单里")))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            RowLocator::Key { columns: indexes }
+        }
+        None => RowLocator::None,
+    };
+    Ok((
+        structure,
+        TableColumns {
+            qualified: quoted(table)?,
+            sql,
+            locator,
+            kinds,
+        },
+    ))
+}
+
+/// 一列在类型、可空、默认值之外还带着什么（见 [`ColumnExtras`]）。`EXTRA` 的写法随版本不同：
+/// MySQL 8 把 `CURRENT_TIMESTAMP` 的默认值记成 `DEFAULT_GENERATED`，5.7 和 MariaDB 不记；`ON UPDATE` 两家都写。
+/// 列的排序规则与表的不同，就是列自己带着的。
+fn column_extras(column: &RawColumn, table_collation: Option<&str>) -> Option<ColumnExtras> {
+    let extra = column.extra.to_ascii_lowercase();
+    Some(ColumnExtras {
+        auto_increment: extra.contains("auto_increment"),
+        on_update: extra.contains("on update"),
+        default_generated: extra.contains("default_generated"),
+        comment: !column.comment.is_empty(),
+        collation: column
+            .collation
+            .clone()
+            .filter(|collation| Some(collation.as_str()) != table_collation),
+    })
+}
+
+/// 生成列的标记：MySQL 给表达式，MariaDB 不用时给 NULL。
+fn is_generated(generation: &Option<String>) -> bool {
+    generation
+        .as_deref()
+        .is_some_and(|expression| !expression.is_empty() && expression != "NULL")
+}
+
+pub(crate) async fn load_structure(
+    conn: &mut Conn,
+    table: &str,
+) -> Result<TableStructure, OpError> {
+    Ok(table_columns(conn, table).await?.0)
+}
+
+/// `SHOW CREATE …` 的结果：对象不存在算"找不到"，别的错误（例如权限不够）原样给出。
+async fn show_create(
+    conn: &mut Conn,
+    kind: &str,
+    name: &str,
+    object: &DbObject,
+    column: usize,
+) -> Result<String, OpError> {
+    let row: Option<mysql::Row> = conn
+        .query_first(format!("SHOW CREATE {kind} {}", quoted(name)?))
+        .await
+        .map_err(|err| {
+            let op = classify(err, "读取对象定义");
+            let missing = op
+                .error
+                .details
+                .as_ref()
+                .and_then(|details| details.get("mysql"))
+                .and_then(|mysql| mysql.get("code"))
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|code| matches!(code, 1146 | 1051 | 1305 | 1360));
+            if missing {
+                not_found(object)
+            } else {
+                op
+            }
+        })?;
+    let row = row.ok_or_else(|| not_found(object))?;
+    // 函数 / 存储过程存在但当前账号没有查看定义的权限时，MySQL 会返回一行、定义列为 NULL
+    text_column(&row, column)?.ok_or_else(|| {
+        OpError::fatal(AppError::new(
+            ErrorCode::Database,
+            format!(
+                "无法读取对象「{}」的定义（当前账号可能缺少查看定义的权限）",
+                object.name
+            ),
+        ))
+    })
+}
+
+/// 对象的定义。MySQL 保存建表原文，`SHOW CREATE` 原样给出。
+pub(crate) async fn object_ddl(conn: &mut Conn, object: &DbObject) -> Result<String, OpError> {
+    match object.kind {
+        // 表与视图都是第 2 列（第 1 列是名字）
+        ObjectKind::Table | ObjectKind::View => {
+            show_create(conn, "TABLE", &object.name, object, 1).await
+        }
+        // MySQL 与 MariaDB 都是第 3 列是触发器 / 函数 / 存储过程的原始语句（前面是名字和 sql_mode）
+        ObjectKind::Trigger => show_create(conn, "TRIGGER", &object.name, object, 2).await,
+        ObjectKind::Function => show_create(conn, "FUNCTION", &object.name, object, 2).await,
+        ObjectKind::Procedure => show_create(conn, "PROCEDURE", &object.name, object, 2).await,
+        ObjectKind::Index => {
+            // 索引没有单独的"定义"，它写在所属表的建表语句里
+            let table = object.table.as_deref().ok_or_else(|| not_found(object))?;
+            let ddl = show_create(conn, "TABLE", table, object, 1).await?;
+            let index = object
+                .name
+                .strip_prefix(&format!("{table}."))
+                .unwrap_or(&object.name);
+            Ok(format!(
+                "-- 索引 {index} 的定义在它所属表的建表语句里。\n{ddl}"
+            ))
+        }
+    }
+}

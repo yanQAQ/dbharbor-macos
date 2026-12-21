@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
@@ -26,14 +27,7 @@ import { refreshSession, useWorkspaceStore, type WorkspaceTab } from "@/stores/w
 import { BackupDialog } from "./BackupDialog";
 import { LoadError } from "./LoadError";
 import { CreateObjectDialog } from "./ObjectDialog";
-import {
-  isContainer,
-  isRoutine,
-  objectDisplayName,
-  objectIcon,
-  objectKey,
-  objectKindLabel,
-} from "./objects";
+import { isContainer, isRoutine, objectDisplayName, objectIcon, objectKey } from "./objects";
 
 const NO_OBJECTS: DbObject[] = [];
 
@@ -41,6 +35,7 @@ const SELECTED = "bg-[var(--tint)] text-[var(--accent)]";
 
 /** 左侧的对象树：表和视图（各自下面挂着索引和触发器），以及函数与存储过程。 */
 export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
+  const t = useTranslate();
   const connectionId = tab.connectionId;
   const connectionKind = useConnectionsStore(
     (state) => state.connections.find((c) => c.id === connectionId)?.kind,
@@ -138,22 +133,24 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
 
   return (
     <aside
-      aria-label="数据库对象"
+      aria-label={t("tree.title")}
       className="flex w-60 shrink-0 flex-col border-r border-neutral-200 bg-neutral-50/60 dark:border-neutral-800 dark:bg-neutral-950/40"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-neutral-200 px-3 dark:border-neutral-800">
-        <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">对象</span>
+        <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+          {t("tree.objects")}
+        </span>
         <span className="text-[11px] text-neutral-400 tabular-nums">{topLevelCount}</span>
         {data && loading && (
           <LoaderCircle
             className="h-3 w-3 animate-spin text-neutral-400"
-            aria-label="正在更新对象清单"
+            aria-label={t("tree.refreshing")}
           />
         )}
         <div className="ml-auto flex items-center gap-0.5">
           <IconButton
             icon={LayoutDashboard}
-            label="连接概览"
+            label={t("tree.overview")}
             onClick={() => {
               setPane(connectionId, "object");
               useWorkspaceStore.getState().clearSelection(connectionId);
@@ -162,7 +159,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
           {!tab.readOnly && (
             <IconButton
               icon={Plus}
-              label="新建对象…"
+              label={t("tree.new")}
               onClick={() => setCreateOpen(true)}
               data-object-create
             />
@@ -170,7 +167,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
           <IconButton
             icon={Network}
             // 只读连接也能看：ER 图只读结构，不写任何东西
-            label={pane === "er" ? "回到对象详情" : "ER 图"}
+            label={pane === "er" ? t("tree.back") : t("tree.er")}
             aria-pressed={pane === "er"}
             onClick={() => setPane(connectionId, pane === "er" ? "object" : "er")}
             data-er-toggle={pane === "er" ? "on" : "off"}
@@ -179,12 +176,12 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
             <IconButton
               icon={HardDriveDownload}
               // 外部备份严格只读，只读与可写连接均可打开（SQL Server 请用 T-SQL BACKUP DATABASE）
-              label="外部备份…"
+              label={t("tree.backup")}
               onClick={() => setBackupOpen(true)}
               data-backup-open
             />
           )}
-          <IconButton icon={RefreshCw} label="刷新（⌘R）" onClick={requestRefresh} />
+          <IconButton icon={RefreshCw} label={t("tree.refresh")} onClick={requestRefresh} />
         </div>
       </div>
 
@@ -197,8 +194,8 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选对象"
-            aria-label="筛选对象"
+            placeholder={t("tree.filter")}
+            aria-label={t("tree.filter")}
             className="w-full h-7 pl-7 text-xs"
           />
         </div>
@@ -207,7 +204,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
       {tab.readOnly && (
         <p className="mx-3 mt-2 flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-[11px] leading-4 text-amber-800 dark:text-amber-300">
           <LockKeyhole className="mt-px h-3 w-3 shrink-0" aria-hidden />
-          只读连接：只能浏览和查询
+          {t("tree.readOnly")}
         </p>
       )}
 
@@ -215,15 +212,13 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
         {!data && loading && (
           <p className="flex items-center gap-2 px-2 text-xs text-neutral-500 dark:text-neutral-400">
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            正在读取对象…
+            {t("tree.loading")}
           </p>
         )}
         {!data && error && <LoadError error={error} connectionId={connectionId} onRetry={reload} />}
         {data && containers.length === 0 && routines.length === 0 && (
           <p className="px-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-            {objects.length === 0
-              ? "这个数据库里还没有表或对象。"
-              : `没有匹配「${query.trim()}」的对象`}
+            {objects.length === 0 ? t("tree.empty") : t("quick.empty", { query: query.trim() })}
           </p>
         )}
         {data && containers.length > 0 && (
@@ -241,7 +236,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
                   >
                     <button
                       type="button"
-                      aria-label={open ? `收起 ${object.name}` : `展开 ${object.name}`}
+                      aria-label={t(open ? "tree.collapse" : "tree.expand", { name: object.name })}
                       aria-expanded={open}
                       disabled={children.length === 0}
                       onClick={() => toggle(object.name)}
@@ -269,7 +264,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
                           <li key={objectKey(child)}>
                             <button
                               type="button"
-                              title={`${objectKindLabel(child.kind)}：${child.name}`}
+                              title={`${t(`tree.${child.kind}`)} · ${child.name}`}
                               onClick={() => select(connectionId, child)}
                               className={cn(
                                 "flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-left text-xs hover:bg-neutral-200/60 dark:hover:bg-neutral-800",
@@ -297,7 +292,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
             )}
           >
             <p className="mb-1 flex items-center justify-between px-2 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-              <span>函数与过程</span>
+              <span>{t("quick.routines")}</span>
               <span className="tabular-nums">{routines.length}</span>
             </p>
             <ul className="flex flex-col gap-px">
@@ -308,7 +303,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
                   <li key={objectKey(routine)}>
                     <button
                       type="button"
-                      title={`${objectKindLabel(routine.kind)}：${label}`}
+                      title={`${t(`tree.${routine.kind}`)} · ${label}`}
                       onClick={() => select(connectionId, routine)}
                       className={cn(
                         "flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-neutral-200/60 dark:hover:bg-neutral-800",
@@ -350,7 +345,7 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
           onRepropose={() => void reproposeCreate()}
           onDone={(report) => {
             setCreateProposal(null);
-            toastExecuted(connectionId, report, "已新建对象");
+            toastExecuted(connectionId, report, t("tree.created"));
           }}
         />
       )}

@@ -1,3 +1,4 @@
+import { currentTranslation as t } from "@/lib/useTranslate";
 import { trackJob, newJobId } from "@/stores/jobs";
 import { useUiStore } from "@/stores/ui";
 /**
@@ -144,7 +145,7 @@ async function runStatement(
         const tab = useEditorStore.getState().tabs.find((t) => t.id === tabId);
         outcome = jobId
           ? await trackJob(
-              { id: jobId, kind: "query", tabId, title: tab?.title ?? "SQL 查询" },
+              { id: jobId, kind: "query", tabId, title: tab?.title ?? t("editor.queryTitle") },
               submit,
             )
           : await submit();
@@ -259,7 +260,7 @@ export async function runStatements(tabId: string, parts: SqlPart[]): Promise<nu
     };
     let ready = false;
     if (connectionId === null) {
-      failFirst("这个标签还没有选连接：请在标签栏右侧选择一个连接");
+      failFirst(t("editor.noConnection"));
     } else {
       try {
         if (useWorkspaceStore.getState().tabs.some((t) => t.connectionId === connectionId)) {
@@ -278,14 +279,14 @@ export async function runStatements(tabId: string, parts: SqlPart[]): Promise<nu
           );
           delete run.connectingId;
           if (!ready) {
-            failFirst("已取消，查询没有提交给数据库");
+            failFirst(t("editor.notSent"));
             const first = run.statements[0];
             if (first) first.status = "cancelled";
           }
         }
       } catch (err) {
         delete run.connectingId;
-        failFirst(`连不上数据库：${toAppError(err).message}`);
+        failFirst(t("editor.connectError", { error: toAppError(err).message }));
       }
     }
     if (ready) {
@@ -316,10 +317,12 @@ export async function runStatements(tabId: string, parts: SqlPart[]): Promise<nu
         );
         const cancelled = run.statements.some((s) => s.status === "cancelled");
         toast(
-          `「${tab.title}」${failed ? "执行失败" : cancelled ? "已取消" : "已完成"}`,
+          t(failed ? "editor.failed" : cancelled ? "editor.cancelled" : "editor.finished", {
+            name: tab.title,
+          }),
           failed ? "error" : "info",
           {
-            label: "查看结果",
+            label: t("editor.results"),
             onClick: () => {
               const state = useEditorStore.getState();
               if (state.runs[tabId]?.id === run.id) {
@@ -335,7 +338,7 @@ export async function runStatements(tabId: string, parts: SqlPart[]): Promise<nu
   return run.id;
 }
 
-/** 把"执行"快捷键要跑的那几句找出来。找不出来时提示原因，什么都不执行。 */
+/** 把“执行”快捷键要跑的那几句找出来。找不出来时提示原因，什么都不执行。 */
 export async function partsFor(
   kind: RunKind,
   tabId: string,
@@ -343,12 +346,12 @@ export async function partsFor(
 ): Promise<SqlPart[] | null> {
   const tab = useEditorStore.getState().tabs.find((candidate) => candidate.id === tabId);
   if (!tab || tab.connectionId === null) {
-    toast("这个标签还没有选连接：请在标签栏右侧选择一个连接", "error");
+    toast(t("editor.noConnection"), "error");
     return null;
   }
   if (kind === "selection") {
     if (selected.trim() === "") {
-      toast("先选中要执行的语句", "info");
+      toast(t("editor.needSelection"), "info");
       return null;
     }
     return ipc.editorSplit(tab.connectionId, selected);
@@ -360,12 +363,12 @@ export async function partsFor(
     return null;
   }
   if (kind === "all") {
-    if (split.parts.length === 0) toast("没有可执行的语句", "info");
+    if (split.parts.length === 0) toast(t("editor.nothing"), "info");
     return split.parts;
   }
   const index = statementAt(split.parts, tab.cursor);
   if (index < 0) {
-    toast("光标不在任何语句上：把光标放到要执行的那一句里", "info");
+    toast(t("editor.cursor"), "info");
     return null;
   }
   const text = split.parts[index]?.sql ?? "";
@@ -376,7 +379,7 @@ export async function partsFor(
     .getState()
     .connections.find((candidate) => candidate.id === tab.connectionId)?.kind;
   if (dialect === "mssql") {
-    toast("SQL Server 不支持 EXPLAIN 前缀语法，请改用 SQL Server 原生执行计划工具", "info");
+    toast(t("editor.mssql"), "info");
     return null;
   }
   const plan = dialect === "sqlite" ? "EXPLAIN QUERY PLAN" : "EXPLAIN";

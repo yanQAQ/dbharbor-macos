@@ -1,4 +1,6 @@
-# DBHarbor v1.1.2 用户手册
+# DBHarbor 用户手册
+
+[English guide](GUIDE.md) · [中文项目首页](../README.zh-CN.md) · [贡献指南](../CONTRIBUTING.md)
 
 DBHarbor 是面向 macOS 的专业数据库管理工具，提供原生流畅体验、6 类主流数据源统一管理、自带渠道（BYOK）的 AI 助手，以及覆盖全部写操作的安全闸门与数据恢复体系。
 
@@ -12,7 +14,7 @@ DBHarbor 是面向 macOS 的专业数据库管理工具，提供原生流畅体�
 
 ### 1.2 从 DMG 安装
 
-1. 在 [GitHub Releases](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.1.2) 下载 `DBHarbor_1.1.2_aarch64.dmg` 和 `SHA256SUMS.txt`，将两个文件放在同一目录。
+1. 在 [GitHub Releases](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) 下载 `DBHarbor_1.2.0_aarch64.dmg` 和 `SHA256SUMS.txt`，将两个文件放在同一目录。
 2. 在该目录打开终端，校验下载文件。若结果不是 `OK`，请停止安装，重新核实来源。
 
    ```bash
@@ -23,7 +25,7 @@ DBHarbor 是面向 macOS 的专业数据库管理工具，提供原生流畅体�
 
 ### 1.3 首次打开
 
-v1.1.2 使用本地 ad-hoc 签名，没有 Apple Developer ID 签名，也未经过 Apple 公证。macOS 可能提示无法验证开发者。校验和只能检查文件与发布的摘要是否一致，不能证明软件安全。请仅在信任来源且理解风险时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 处理。也可以审阅源码后自行构建。
+v1.2.0 使用本地 ad-hoc 签名，没有 Apple Developer ID 签名，也未经过 Apple 公证。macOS 可能提示无法验证开发者。校验和只能检查文件与发布的摘要是否一致，不能证明软件安全。请仅在信任来源且理解风险时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 处理。也可以审阅源码后自行构建。
 
 建议先用测试库或只读账号。涉及生产数据时，提前做独立备份，确认本机可以保存相关数据和审计记录。
 
@@ -190,9 +192,10 @@ SELECT id, name FROM customers ORDER BY id;
 
 ---
 
-## 7. 中英界面与帮助面板
+## 7. 多语言界面与帮助面板
 
-- **语言切换**：前往「设置 → 外观与语言 → 界面语言」可在 **简体中文** 与 **English** 之间即时切换主导航、工作台、外观/关于与帮助面板语言（偏好自动持久化；安全阈值、存储与 AI 渠道配置表单保持中文）。
+- DBHarbor 支持简体中文、English、日本語、Español 和 Français。首次启动按系统语言偏好匹配，未匹配时使用英语。按 `⌘,`，进入「外观与语言 → 界面语言」即可切换。手动选择会保存在本机，优先于系统偏好。若浏览器禁用本地存储，选择只对当前会话有效。
+- 已翻译主导航、工作台、快速打开、连接管理和配置、SQL 编辑器工具栏与结果、安全阈值、本地存储、关于、更新及帮助。部分工具、写入确认、后端错误和发布说明可能仍为中文。
 - **帮助与快捷键面板**：在任意界面（非输入框聚焦时）按 `?`，或从工作台、侧栏或状态栏打开帮助，即可打开内置面板查看完整快捷键、安全闸门说明、数据源支持矩阵与环境信息。
 
 ---

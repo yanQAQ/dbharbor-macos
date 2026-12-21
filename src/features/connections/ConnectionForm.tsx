@@ -1,3 +1,5 @@
+import { useTranslate } from "@/lib/useTranslate";
+import type { Translator } from "@/lib/i18n";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Ban,
@@ -38,7 +40,7 @@ import {
 } from "@/lib/types";
 import { EngineMark } from "./EngineMark";
 import { CONNECTION_KIND_LABEL, CONNECTION_COLORS } from "./colors";
-import { SSL_MODE_HINT, SSL_MODE_LABEL, needsCaFile } from "./summary";
+import { SSL_MODES, needsCaFile } from "./summary";
 import { useConnectionFormStore } from "@/stores/connectionForm";
 import { useConnectionsStore } from "@/stores/connections";
 import { toast } from "@/stores/toast";
@@ -46,13 +48,14 @@ import { refreshSession, useWorkspaceStore } from "@/stores/workspace";
 
 type TestResult = { ok: true; report: TestReport } | { ok: false; message: string };
 
+function testSummary({ engine, keys, collections, tables, views }: TestReport, t: Translator) {
+  if (keys !== undefined) return t("form.testRedis", { engine, keys });
+  if (collections !== undefined) return t("form.testMongo", { engine, collections });
+  return t("form.testSQL", { engine, tables, views });
+}
+
 /** SSH 的一跳用什么认证：密码，或私钥文件（口令另算）。 */
 type AuthKind = "password" | "private_key";
-
-const AUTH_LABEL: Readonly<Record<AuthKind, string>> = {
-  password: "密码",
-  private_key: "私钥文件",
-};
 
 /** 一台 SSH 服务器在表单里的字段。输入框都是字符串，提交时再换算。 */
 interface HopDraft {
@@ -169,11 +172,11 @@ function draftFrom(config: ConnectionConfig | null): Draft {
   return draft;
 }
 
-function portOf(field: string, text: string): number {
+function portOf(t: Translator, field: string, text: string): number {
   const value = text.trim();
   const port = Number(value);
   if (!/^\d{1,5}$/.test(value) || port < 1 || port > 65535) {
-    throw new AppError("validation", `${field}必须是 1 到 65535 之间的整数`);
+    throw new AppError("validation", t("form.portError", { field }));
   }
   return port;
 }
@@ -189,7 +192,7 @@ function hopOf(hop: HopDraft, port: number): SshHop {
 }
 
 /** 把草稿变成提交给后端的输入。端口在这里先校验一次，其余字段由后端校验。 */
-function inputFrom(draft: Draft): ConnectionInput {
+function inputFrom(draft: Draft, t: Translator): ConnectionInput {
   const common = {
     id: draft.id,
     name: draft.name.trim(),
@@ -200,7 +203,7 @@ function inputFrom(draft: Draft): ConnectionInput {
   if (draft.kind === "sqlite") {
     return { ...common, kind: "sqlite", path: draft.path };
   }
-  const port = portOf("端口", draft.port);
+  const port = portOf(t, t("form.port"), draft.port);
   const input: ConnectionInput = {
     ...common,
     kind: draft.kind,
@@ -217,9 +220,9 @@ function inputFrom(draft: Draft): ConnectionInput {
         : { mode: draft.sslMode },
   };
   if (draft.ssh) {
-    const ssh = hopOf(draft.sshHop, portOf("SSH 的端口", draft.sshHop.port));
+    const ssh = hopOf(draft.sshHop, portOf(t, t("form.sshPort"), draft.sshHop.port));
     if (draft.jump) {
-      ssh.jump = hopOf(draft.jumpHop, portOf("跳板机的端口", draft.jumpHop.port));
+      ssh.jump = hopOf(draft.jumpHop, portOf(t, t("form.jumpPort"), draft.jumpHop.port));
     }
     input.ssh = ssh;
   }
@@ -253,6 +256,7 @@ function secretsOf(draft: Draft): ConnectionSecrets | null {
  * 调用方通过 `key` 区分不同的连接，这样切换编辑对象时表单状态会重新初始化。
  */
 export function ConnectionForm() {
+  const t = useTranslate();
   const editing = useConnectionFormStore((state) => state.editing);
   const close = useConnectionFormStore((state) => state.close);
   const save = useConnectionsStore((state) => state.save);
@@ -356,7 +360,7 @@ export function ConnectionForm() {
     setTesting(true);
     setTestResult(null);
     try {
-      const report = await ipc.testConnection(inputFrom(draft), secretsOf(draft));
+      const report = await ipc.testConnection(inputFrom(draft, t), secretsOf(draft));
       setTestResult({ ok: true, report });
     } catch (err) {
       setTestResult({ ok: false, message: errorMessage(err) });
@@ -370,13 +374,13 @@ export function ConnectionForm() {
     setSaving(true);
     setError(null);
     try {
-      const input = inputFrom(draft);
+      const input = inputFrom(draft, t);
       if (createOnSave) {
         await ipc.createSqliteFile(draft.path);
         setCreateOnSave(false);
       }
       const saved = await save(input, secretsOf(draft));
-      toast(editing ? "连接已更新" : "连接已保存", "success");
+      toast(editing ? t("form.updated") : t("form.saved"), "success");
       close();
 
       // 连接级的阈值覆盖跟着连接一起保存；已经没有覆盖项时把它清掉。
@@ -387,7 +391,7 @@ export function ConnectionForm() {
           try {
             await ipc.saveConnectionSafetyThresholds(saved.id, over);
           } catch (err) {
-            toast(`连接已保存，但它的安全阈值没有保存：${errorMessage(err)}`, "error");
+            toast(t("form.thresholdError", { error: errorMessage(err) }), "error");
           }
         }
       }
@@ -399,7 +403,7 @@ export function ConnectionForm() {
           await workspace.openTab(saved.id);
         } catch (err) {
           refreshSession(saved.id);
-          toast(`连接已保存，但重新连接失败：${errorMessage(err)}`, "error");
+          toast(t("form.reconnectError", { error: errorMessage(err) }), "error");
         }
       }
     } catch (err) {
@@ -422,13 +426,13 @@ export function ConnectionForm() {
 
   return (
     <Modal
-      title={editing ? "编辑连接" : "新建连接"}
+      title={editing ? t("connections.edit") : t("nav.new")}
       onClose={close}
       width="max-w-2xl"
       footer={
         <>
           <Button onClick={close} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button
             variant="primary"
@@ -437,7 +441,7 @@ export function ConnectionForm() {
             disabled={saving || safetyIncomplete}
           >
             {saving && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />}
-            保存
+            {t("common.save")}
           </Button>
         </>
       }
@@ -449,7 +453,7 @@ export function ConnectionForm() {
       >
         {error && <Alert>{error}</Alert>}
 
-        <div className="engine-choice" role="group" aria-label="数据源类型">
+        <div className="engine-choice" role="group" aria-label={t("form.kind")}>
           {(Object.keys(CONNECTION_KIND_LABEL) as ConnectionKind[]).map((kind) => (
             <button
               key={kind}
@@ -466,29 +470,29 @@ export function ConnectionForm() {
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-48 flex-1">
-            <Field label="名称" htmlFor="connection-name">
+            <Field label={t("form.name")} htmlFor="connection-name">
               <Input
                 id="connection-name"
                 autoFocus
                 value={draft.name}
                 onChange={(event) => patch({ name: event.target.value })}
-                placeholder="例如：本地开发库"
+                placeholder={t("form.example")}
                 maxLength={200}
                 required
               />
             </Field>
           </div>
-          <Field label="颜色标签">
+          <Field label={t("form.color")}>
             <div
               role="radiogroup"
-              aria-label="颜色标签"
+              aria-label={t("form.color")}
               className="flex flex-wrap items-center gap-1.5"
             >
               <button
                 type="button"
                 role="radio"
                 aria-checked={draft.color === undefined}
-                aria-label="不设置颜色"
+                aria-label={t("form.noColor")}
                 onClick={() => patch({ color: undefined })}
                 className={cn(
                   "flex h-7 w-7 items-center justify-center rounded-full text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800",
@@ -504,8 +508,8 @@ export function ConnectionForm() {
                   type="button"
                   role="radio"
                   aria-checked={draft.color === color.name}
-                  aria-label={color.label}
-                  title={color.label}
+                  aria-label={t(`color.${color.name}`)}
+                  title={t(`color.${color.name}`)}
                   onClick={() => patch({ color: color.name })}
                   className={cn(
                     "flex h-7 w-7 items-center justify-center rounded-full",
@@ -520,13 +524,13 @@ export function ConnectionForm() {
           </Field>
         </div>
         {draft.kind === "sqlite" ? (
-          <Section icon={FolderOpen} title="数据库文件">
-            <Field label="文件" htmlFor="connection-path">
+          <Section icon={FolderOpen} title={t("form.fileSection")}>
+            <Field label={t("form.file")} htmlFor="connection-path">
               <Input
                 id="connection-path"
                 value={draft.path}
                 readOnly
-                placeholder="尚未选择文件"
+                placeholder={t("form.noFile")}
                 className="font-mono text-xs"
               />
               <div className="mt-2 flex flex-wrap gap-2">
@@ -535,39 +539,39 @@ export function ConnectionForm() {
                   disabled={picking}
                 >
                   <FolderOpen className="h-4 w-4" aria-hidden />
-                  选择现有文件…
+                  {t("form.choose")}
                 </Button>
                 <Button onClick={() => void pickSqlite(ipc.pickNewSqlite, true)} disabled={picking}>
                   <FilePlus2 className="h-4 w-4" aria-hidden />
-                  新建数据库文件…
+                  {t("form.create")}
                 </Button>
               </div>
               {createOnSave && draft.path && (
                 <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-                  这个文件还不存在，保存连接时才会创建一个空的数据库。
+                  {t("form.createHint")}
                 </p>
               )}
             </Field>
           </Section>
         ) : (
           <>
-            <Section icon={Server} title="服务器">
+            <Section icon={Server} title={t("form.server")}>
               <div className="grid grid-cols-[1fr_7rem] gap-3">
                 <Field
-                  label={draft.ssh ? "数据库主机（SSH 服务器那边的地址）" : "主机"}
+                  label={draft.ssh ? t("form.remote") : t("form.host")}
                   htmlFor="connection-host"
                 >
                   <Input
                     id="connection-host"
                     value={draft.host}
                     onChange={(event) => patch({ host: event.target.value })}
-                    placeholder={draft.ssh ? "例如 10.0.0.5 或 db.internal" : "例如 localhost"}
+                    placeholder={draft.ssh ? t("form.remoteExample") : t("form.localExample")}
                     className="font-mono text-xs"
                     required
                     spellCheck={false}
                   />
                 </Field>
-                <Field label="端口" htmlFor="connection-port">
+                <Field label={t("form.port")} htmlFor="connection-port">
                   <Input
                     id="connection-port"
                     value={draft.port}
@@ -581,11 +585,7 @@ export function ConnectionForm() {
               <div className="grid grid-cols-2 gap-3">
                 <Field
                   label={
-                    isRedis
-                      ? "用户名（可留空，Redis 6+ ACL）"
-                      : isMongo
-                        ? "用户名（可留空，无认证实例）"
-                        : "用户名"
+                    isRedis ? t("form.redisUser") : isMongo ? t("form.mongoUser") : t("form.user")
                   }
                   htmlFor="connection-user"
                 >
@@ -594,7 +594,7 @@ export function ConnectionForm() {
                     value={draft.user}
                     onChange={(event) => patch({ user: event.target.value })}
                     placeholder={
-                      isRedis ? "传统 requirepass 模式留空" : isMongo ? "无认证模式留空" : undefined
+                      isRedis ? t("form.redisBlank") : isMongo ? t("form.mongoBlank") : undefined
                     }
                     autoComplete="off"
                     spellCheck={false}
@@ -602,7 +602,7 @@ export function ConnectionForm() {
                   />
                 </Field>
                 <Field
-                  label={isRedis ? "逻辑库号（0–255，默认 0）" : "数据库（可留空）"}
+                  label={isRedis ? t("form.redisDb") : t("form.db")}
                   htmlFor="connection-database"
                 >
                   <Input
@@ -613,9 +613,9 @@ export function ConnectionForm() {
                       isRedis
                         ? "0"
                         : isMongo
-                          ? "例如 app_prod"
+                          ? t("form.mongoDb")
                           : draft.kind === "mssql"
-                            ? "例如 master 或业务库名"
+                            ? t("form.sqlDb")
                             : undefined
                     }
                     inputMode={isRedis ? "numeric" : undefined}
@@ -625,10 +625,7 @@ export function ConnectionForm() {
                 </Field>
               </div>
               {isMongo && (
-                <Field
-                  label="认证数据库（authSource，默认 admin）"
-                  htmlFor="connection-auth-source"
-                >
+                <Field label={t("form.authDb")} htmlFor="connection-auth-source">
                   <Input
                     id="connection-auth-source"
                     value={draft.authSource}
@@ -641,7 +638,7 @@ export function ConnectionForm() {
               )}
               <SecretField
                 id="connection-password"
-                label="密码"
+                label={t("form.password")}
                 field={draft.password}
                 stored={mayHaveSecrets}
                 onChange={(value) =>
@@ -653,13 +650,11 @@ export function ConnectionForm() {
 
             <Section icon={ShieldCheck} title="SSL">
               <Field
-                label="加密方式"
+                label={t("form.ssl")}
                 htmlFor="connection-ssl"
-                hint={
-                  isRedis
-                    ? `${SSL_MODE_HINT[draft.sslMode]} Redis 明文与 TLS 通常分端口监听，连普通端口建议选「不使用」，连 TLS 端口请选「必填」或「自定义 CA」。`
-                    : SSL_MODE_HINT[draft.sslMode]
-                }
+                hint={[t(`ssl.${draft.sslMode}.hint`), isRedis && t("ssl.redis")]
+                  .filter(Boolean)
+                  .join(" ")}
               >
                 <Select
                   id="connection-ssl"
@@ -670,21 +665,21 @@ export function ConnectionForm() {
                   }}
                   className="w-full"
                 >
-                  {(Object.keys(SSL_MODE_LABEL) as SslMode[]).map((mode) => (
+                  {SSL_MODES.map((mode) => (
                     <option key={mode} value={mode}>
-                      {SSL_MODE_LABEL[mode]}
+                      {t(`ssl.${mode}`)}
                     </option>
                   ))}
                 </Select>
               </Field>
               {needsCaFile({ mode: draft.sslMode }) && (
-                <Field label="CA 证书" htmlFor="connection-ca">
+                <Field label={t("form.ca")} htmlFor="connection-ca">
                   <div className="flex gap-2">
                     <Input
                       id="connection-ca"
                       value={draft.caFile}
                       readOnly
-                      placeholder="尚未选择文件（PEM 格式）"
+                      placeholder={t("form.pem")}
                       className="font-mono text-xs"
                     />
                     <Button
@@ -694,24 +689,24 @@ export function ConnectionForm() {
                       disabled={picking}
                       className="shrink-0"
                     >
-                      选择文件…
+                      {t("form.pick")}
                     </Button>
                   </div>
                 </Field>
               )}
             </Section>
 
-            <Section icon={Network} title="SSH 隧道">
+            <Section icon={Network} title={t("form.ssh")}>
               <Toggle
                 checked={draft.ssh}
                 onChange={(ssh) => patch({ ssh })}
-                label="通过 SSH 隧道连接"
-                description="数据库不对本机开放时，先登录 SSH 服务器，再由它转发连接。"
+                label={t("form.useSSH")}
+                description={t("form.sshHint")}
               />
               {draft.ssh && (
                 <>
                   <HopFields
-                    title="SSH 服务器"
+                    title={t("form.sshServer")}
                     idPrefix="connection-ssh"
                     hop={draft.sshHop}
                     stored={mayHaveSecrets}
@@ -727,13 +722,13 @@ export function ConnectionForm() {
                     <Toggle
                       checked={draft.jump}
                       onChange={(jump) => patch({ jump })}
-                      label="经跳板机"
-                      description="SSH 服务器要先登录另一台跳板机才到得了时打开。"
+                      label={t("form.useJump")}
+                      description={t("form.jumpHint")}
                     />
                   </div>
                   {draft.jump && (
                     <HopFields
-                      title="跳板机"
+                      title={t("form.jump")}
                       idPrefix="connection-jump"
                       hop={draft.jumpHop}
                       stored={mayHaveSecrets}
@@ -752,26 +747,26 @@ export function ConnectionForm() {
           </>
         )}
 
-        <Field label="选项">
+        <Field label={t("form.options")}>
           <div className="flex flex-col gap-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
             <Toggle
               checked={draft.readOnly}
               onChange={(readOnly) => patch({ readOnly })}
-              label="只读连接"
-              description="只能浏览和查询，不能修改数据和结构。连接生产环境或重要数据时建议打开。"
+              label={t("connections.readonly")}
+              description={t("form.readOnlyHint")}
             />
             <Toggle
               checked={draft.favorite}
               onChange={(favorite) => patch({ favorite })}
-              label="收藏"
-              description="在连接列表里置顶显示。"
+              label={t("connections.starred")}
+              description={t("form.starHint")}
             />
           </div>
         </Field>
 
         <Field
-          label="安全阈值"
-          hint={safetyIncomplete ? "有没填完的项：填上数字，或者关掉「单独设置」。" : undefined}
+          label={t("safety.label")}
+          hint={safetyIncomplete ? t("safety.incomplete") : undefined}
         >
           <SafetyThresholdSection state={safety} error={safetyError} onChange={setSafety} />
         </Field>
@@ -783,17 +778,11 @@ export function ConnectionForm() {
             className="self-start"
           >
             {testing && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />}
-            测试连接
+            {t("form.test")}
           </Button>
           {testResult &&
             (testResult.ok ? (
-              <Alert tone="info">
-                {testResult.report.keys !== undefined
-                  ? `连接成功 · ${testResult.report.engine} · 当前库共 ${testResult.report.keys} 个键`
-                  : testResult.report.collections !== undefined
-                    ? `连接成功 · ${testResult.report.engine} · 当前库共 ${testResult.report.collections} 个集合`
-                    : `连接成功 · ${testResult.report.engine} · ${testResult.report.tables} 张表、${testResult.report.views} 个视图`}
-              </Alert>
+              <Alert tone="info">{testSummary(testResult.report, t)}</Alert>
             ) : (
               <Alert>{testResult.message}</Alert>
             ))}
@@ -822,11 +811,12 @@ function HopFields({
   onChange: (changes: Partial<HopDraft>) => void;
   onPickKey: () => void;
 }) {
+  const t = useTranslate();
   return (
     <div className="flex flex-col gap-3 border-t border-neutral-200 pt-3 dark:border-neutral-800">
       <h4 className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{title}</h4>
       <div className="grid grid-cols-[1fr_7rem] gap-3">
-        <Field label="主机" htmlFor={`${idPrefix}-host`}>
+        <Field label={t("form.host")} htmlFor={`${idPrefix}-host`}>
           <Input
             id={`${idPrefix}-host`}
             value={hop.host}
@@ -836,7 +826,7 @@ function HopFields({
             spellCheck={false}
           />
         </Field>
-        <Field label="端口" htmlFor={`${idPrefix}-port`}>
+        <Field label={t("form.port")} htmlFor={`${idPrefix}-port`}>
           <Input
             id={`${idPrefix}-port`}
             value={hop.port}
@@ -848,7 +838,7 @@ function HopFields({
         </Field>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="用户名" htmlFor={`${idPrefix}-user`}>
+        <Field label={t("form.user")} htmlFor={`${idPrefix}-user`}>
           <Input
             id={`${idPrefix}-user`}
             value={hop.user}
@@ -858,7 +848,7 @@ function HopFields({
             required
           />
         </Field>
-        <Field label="认证方式" htmlFor={`${idPrefix}-auth`}>
+        <Field label={t("form.auth")} htmlFor={`${idPrefix}-auth`}>
           <Select
             id={`${idPrefix}-auth`}
             value={hop.auth}
@@ -867,46 +857,43 @@ function HopFields({
             }
             className="w-full"
           >
-            <option value="password">{AUTH_LABEL.password}</option>
-            <option value="private_key">{AUTH_LABEL.private_key}</option>
+            <option value="password">{t("form.password")}</option>
+            <option value="private_key">{t("form.key")}</option>
           </Select>
         </Field>
       </div>
       {hop.auth === "private_key" && (
-        <Field label="私钥文件" htmlFor={`${idPrefix}-key`}>
+        <Field label={t("form.key")} htmlFor={`${idPrefix}-key`}>
           <div className="flex gap-2">
             <Input
               id={`${idPrefix}-key`}
               value={hop.keyFile}
               readOnly
-              placeholder="尚未选择文件（OpenSSH 或 PEM 格式）"
+              placeholder={t("form.noKey")}
               className="font-mono text-xs"
             />
             <Button onClick={onPickKey} disabled={picking} className="shrink-0">
               <FileKey className="h-4 w-4" aria-hidden />
-              选择文件…
+              {t("form.pick")}
             </Button>
           </div>
         </Field>
       )}
       <SecretField
         id={`${idPrefix}-password`}
-        label={hop.auth === "private_key" ? "私钥口令" : "密码"}
+        label={hop.auth === "private_key" ? t("form.passphrase") : t("form.password")}
         field={hop.password}
         stored={stored}
         onChange={(value) => onChange({ password: { ...hop.password, value, clear: false } })}
         onClear={(clear) => onChange({ password: { ...hop.password, clear } })}
       />
       <Field
-        label="主机密钥指纹"
+        label={t("form.fingerprint")}
         htmlFor={`${idPrefix}-hostkey`}
         hint={
           <>
-            必填，而且对不上就不连。取法：
-            <code className="font-mono">
-              ssh-keygen -lf
-              {" <(ssh-keyscan -p 端口 主机)"}
-            </code>
+            {t("form.fingerprintHint")}{" "}
+            <code className="font-mono">ssh-keygen -lf{" <(ssh-keyscan -p PORT HOST)"}</code>
           </>
         }
       >

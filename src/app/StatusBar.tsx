@@ -55,7 +55,7 @@ function engineStatus(info: AppInfo | null, error: string | null, locale: Locale
 
 function versionLabel(info: AppInfo | null): string {
   if (!info) return `v${APP_VERSION}`;
-  if (info.os === "browser") return info.version;
+  if (info.os === "browser") return `v${info.version}`;
   const os = OS_LABELS[info.os] ?? info.os;
   const arch = ARCH_LABELS[info.arch] ?? info.arch;
   return `${info.version} · ${os} · ${arch}`;
@@ -110,15 +110,13 @@ export function StatusBar() {
       <button
         type="button"
         className="shrink-0 tabular-nums hover:underline"
-        title={locale === "en-US" ? "About and updates" : "关于与更新"}
+        title={translate(locale, "updates.title")}
         onClick={() =>
           useUiStore.setState({ activeView: "settings", settingsTarget: "about", catalog: false })
         }
       >
         {update === "available" && (
-          <span className="mr-2 text-brand">
-            {locale === "en-US" ? "Update available" : "发现新版本"}
-          </span>
+          <span className="mr-2 text-brand">{translate(locale, "updates.available")}</span>
         )}
         {versionLabel(info)}
       </button>

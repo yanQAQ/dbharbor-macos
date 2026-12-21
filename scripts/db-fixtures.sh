@@ -149,8 +149,7 @@ build_sshd_image() {
   cp "$ROOT/docker/sshd/Dockerfile" "$SSH_BUILD/Dockerfile"
   cp "$STATE/ssh/id_ed25519.pub" "$SSH_BUILD/authorized_keys"
   # SSH 密码只在本脚本里定义，构建时传进去，镜像里不留第二份
-  local mirror=mirrors.ustc.edu.cn
-  if [ "${CI:-}" = "true" ]; then mirror=dl-cdn.alpinelinux.org; fi
+  local mirror="${APK_MIRROR:-dl-cdn.alpinelinux.org}"
   (cd "$SSH_BUILD" && docker build -q --build-arg "APK_MIRROR=$mirror" \
     --build-arg "SSH_PASSWORD=$SSH_PASSWORD" -t dbharbor/sshd:local . >/dev/null) \
     || { log "构建 sshd 镜像失败"; exit 1; }

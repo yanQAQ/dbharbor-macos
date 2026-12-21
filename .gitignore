@@ -41,3 +41,6 @@ docs/PLAN.md
 
 # Python 脚本的缓存（scripts/smoke.py）
 __pycache__/
+
+# Optional project-local Cargo registry override
+/.cargo/config.toml

@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useState } from "react";
 import { Alert } from "@/components/ui/Alert";
 import { Button } from "@/components/ui/Button";
@@ -12,6 +13,7 @@ import { ThresholdEditor } from "./ThresholdEditor";
 
 /** 设置页的"安全"：全局安全阈值。连接级的覆盖在连接的编辑表单里设置。 */
 export function SafetySettingsSection() {
+  const t = useTranslate();
   const { data, error, loading, reload } = useLoader<SafetyThresholds>(
     () => ipc.getSafetyThresholds(),
     "safety-thresholds",
@@ -35,7 +37,7 @@ export function SafetySettingsSection() {
 
   const save = async () => {
     if (!draft) return;
-    const parsed = parseDraft(draft);
+    const parsed = parseDraft(draft, t);
     if ("problem" in parsed) {
       setSaveError(parsed.problem);
       return;
@@ -44,7 +46,7 @@ export function SafetySettingsSection() {
     setSaveError(null);
     try {
       await ipc.saveSafetyThresholds(parsed.values);
-      toast("安全阈值已保存", "success");
+      toast(t("safety.saved"), "success");
       reload();
     } catch (err) {
       setSaveError(errorMessage(err));
@@ -56,10 +58,11 @@ export function SafetySettingsSection() {
   return (
     <section>
       <div className="mb-2 px-1">
-        <h2 className="text-[13px] font-semibold text-neutral-500 dark:text-neutral-400">安全</h2>
+        <h2 className="text-[13px] font-semibold text-neutral-500 dark:text-neutral-400">
+          {t("settings.safety")}
+        </h2>
         <p className="mt-0.5 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-          所有写入都要经过安全闸门：按这里的阈值分级、确认、留下前镜像或整表快照。
-          单个连接可以在它的编辑表单里单独覆盖。
+          {t("safety.intro")}
         </p>
       </div>
       {error && (
@@ -68,7 +71,7 @@ export function SafetySettingsSection() {
           tone={error.code === "config" ? "warning" : "error"}
           action={
             <Button size="sm" onClick={reload}>
-              重试
+              {t("home.retry")}
             </Button>
           }
         >
@@ -76,7 +79,7 @@ export function SafetySettingsSection() {
         </Alert>
       )}
       {!error && !draft && loading && (
-        <p className="px-1 text-[13px] text-neutral-500">正在读取…</p>
+        <p className="px-1 text-[13px] text-neutral-500">{t("common.loading")}</p>
       )}
       {draft && (
         <div className="rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -92,7 +95,7 @@ export function SafetySettingsSection() {
             )}
             {!saveError && dirty && (
               <span className="flex-1 text-xs text-neutral-500 dark:text-neutral-400">
-                有尚未保存的修改
+                {t("safety.unsaved")}
               </span>
             )}
             <Button
@@ -100,7 +103,7 @@ export function SafetySettingsSection() {
               disabled={saving || !differsFromDefaults}
               onClick={() => data && setDraft(draftFrom(DEFAULT_SAFETY_THRESHOLDS))}
             >
-              恢复默认
+              {t("safety.reset")}
             </Button>
             <Button
               variant="primary"
@@ -108,7 +111,7 @@ export function SafetySettingsSection() {
               disabled={saving || !dirty}
               onClick={() => void save()}
             >
-              保存修改
+              {t("safety.save")}
             </Button>
           </div>
         </div>

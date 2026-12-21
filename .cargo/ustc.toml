@@ -1,0 +1,7 @@
+# Optional project-local mirror. Copy to .cargo/config.toml to enable it.
+# 可选的中科大镜像。复制为 .cargo/config.toml 后仅对本项目生效。
+[source.crates-io]
+replace-with = "ustc"
+
+[source.ustc]
+registry = "sparse+https://mirrors.ustc.edu.cn/crates.io-index/"

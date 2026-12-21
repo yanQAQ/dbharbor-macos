@@ -1,3 +1,4 @@
+import type { Translator } from "@/lib/i18n";
 import type { SafetyThresholds, SafetyThresholdsOverride } from "@/lib/types";
 
 export type ThresholdKey = keyof SafetyThresholds;
@@ -13,12 +14,16 @@ export const draftFrom = (values: Partial<SafetyThresholds>): ThresholdDraft =>
 /** 整份输入是否都合法；合法时返回解析后的数值。 */
 export function parseDraft(
   draft: ThresholdDraft,
+  t: Translator,
 ): { values: SafetyThresholds } | { problem: string } {
   const values = {} as SafetyThresholds;
   for (const field of THRESHOLD_FIELDS) {
     const text = draft[field.key].trim();
     const value = Number(text);
-    const problem = text === "" ? `${field.label}不能为空` : thresholdProblem(field, value);
+    const problem =
+      text === ""
+        ? t("safety.required", { field: t(`limit.${field.key}`) })
+        : thresholdProblem(field, value, t);
     if (problem) return { problem };
     values[field.key] = value;
   }
@@ -31,87 +36,80 @@ export function parseDraft(
  */
 export interface ThresholdField {
   readonly key: keyof SafetyThresholds;
-  readonly label: string;
-  readonly unit: string;
+  readonly unit: "unit.mb" | "unit.days" | "unit.rows" | "unit.seconds";
   readonly min: number;
   readonly max: number;
-  readonly hint: string;
 }
 
 export const THRESHOLD_FIELDS: readonly ThresholdField[] = [
   {
     key: "affectedRowThreshold",
-    label: "高风险写的影响行数阈值",
-    unit: "行",
+    unit: "unit.rows",
     min: 1,
     max: 1_000_000,
-    hint: "一次写操作预计影响的行数超过它，就要输入表名确认，并先做整表快照。逐行留底最多 10000 行：超过这个数即使没到阈值也只留快照。",
   },
   {
     key: "statementTimeoutSecs",
-    label: "语句超时",
-    unit: "秒",
+    unit: "unit.seconds",
     min: 1,
     max: 600,
-    hint: "单条语句最多允许执行这么久，超过就中止。重新连接后生效。",
   },
   {
     key: "lockTimeoutSecs",
-    label: "等待锁的超时",
-    unit: "秒",
+    unit: "unit.seconds",
     min: 1,
     max: 300,
-    hint: "别的连接占着锁时最多等这么久，超过就失败并整体回滚。重新连接后生效。",
   },
   {
     key: "queryRowLimit",
-    label: "查询最多返回的行数",
-    unit: "行",
+    unit: "unit.rows",
     min: 1,
     max: 100_000,
-    hint: "没有 LIMIT 的查询自动加上 LIMIT，超出部分不取回。",
   },
   {
     key: "snapshotLimitMb",
-    label: "整表快照的大小上限",
-    unit: "MB",
+    unit: "unit.mb",
     min: 1,
     max: 10_000,
-    hint: "需要先做整表快照的操作，表超过这个大小就不执行。",
   },
   {
     key: "retentionDays",
-    label: "变更历史与快照的保留时间",
-    unit: "天",
+    unit: "unit.days",
     min: 1,
     max: 3_650,
-    hint: "超过这么多天的变更历史、回收站条目和快照会在清理时删除。",
   },
   {
     key: "storageLimitMb",
-    label: "历史与快照的总占用上限",
-    unit: "MB",
+    unit: "unit.mb",
     min: 16,
     max: 1_048_576,
-    hint: "总占用超过它时，清理会从最旧的开始删。",
   },
 ];
 
 /** 某一项不合法时的说明；合法时返回 null。 */
-export function thresholdProblem(field: ThresholdField, value: number): string | null {
-  if (!Number.isInteger(value)) return `${field.label}必须是整数`;
+export function thresholdProblem(
+  field: ThresholdField,
+  value: number,
+  t: Translator,
+): string | null {
+  if (!Number.isInteger(value)) return t("safety.integer", { field: t(`limit.${field.key}`) });
   if (value < field.min || value > field.max) {
-    return `${field.label}必须在 ${field.min} 到 ${field.max} ${field.unit}之间`;
+    return t("safety.range", {
+      field: t(`limit.${field.key}`),
+      min: field.min,
+      max: field.max,
+      unit: t(field.unit),
+    });
   }
   return null;
 }
 
 /** 一份阈值里第一处不合法的说明；全部合法时返回 null。 */
-export function thresholdsProblem(values: Partial<SafetyThresholds>): string | null {
+export function thresholdsProblem(values: Partial<SafetyThresholds>, t: Translator): string | null {
   for (const field of THRESHOLD_FIELDS) {
     const value = values[field.key];
     if (value === undefined) continue;
-    const problem = thresholdProblem(field, value);
+    const problem = thresholdProblem(field, value, t);
     if (problem) return problem;
   }
   return null;

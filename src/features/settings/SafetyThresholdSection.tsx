@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { Alert } from "@/components/ui/Alert";
 import { Toggle } from "@/components/ui/controls";
 import {
@@ -8,7 +9,7 @@ import {
 } from "./thresholds";
 import { ThresholdEditor } from "./ThresholdEditor";
 
-/** 连接表单里的"安全阈值"区块。状态由表单持有，保存连接时一起提交。 */
+/** 连接表单里的安全阈值区块。状态由表单持有，保存连接时一起提交。 */
 export function SafetyThresholdSection({
   state,
   error,
@@ -19,10 +20,11 @@ export function SafetyThresholdSection({
   error: string | null;
   onChange: (state: SafetyDraft) => void;
 }) {
+  const t = useTranslate();
   const over = state ? safetyOverrideOf(state) : null;
   return (
     <section
-      aria-label="安全阈值"
+      aria-label={t("safety.label")}
       className="flex flex-col gap-3 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800"
     >
       <Toggle
@@ -38,8 +40,8 @@ export function SafetyThresholdSection({
               : { ...safetyDraftFrom(state.base, {}), hadOverride: state.hadOverride },
           );
         }}
-        label="为这个连接单独设置安全阈值"
-        description="例如给生产环境的连接设更短的超时、更小的影响行数阈值。"
+        label={t("safety.custom")}
+        description={t("safety.example")}
       />
       {error && <Alert>{error}</Alert>}
       {state?.custom && (
@@ -52,10 +54,8 @@ export function SafetyThresholdSection({
             }
           />
           <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-            {over
-              ? `这个连接覆盖了 ${Object.keys(over).length} 项，其余沿用全局。`
-              : "还没有与全局不同的项。"}
-            语句超时与等待锁的超时在重新连接后生效。
+            {over ? t("safety.changed", { count: Object.keys(over).length }) : t("safety.same")}{" "}
+            {t("safety.reconnect")}
           </p>
         </>
       )}

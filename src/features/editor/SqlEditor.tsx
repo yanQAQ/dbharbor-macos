@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { sql } from "@codemirror/lang-sql";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -200,7 +201,6 @@ const baseExtensions: Extension = [
   syntaxHighlighting(highlight),
   editorTheme,
   marksField,
-  EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": "SQL 编辑器" }),
 ];
 
 /** 把补全用的结构交给语言包；取不到结构时只补关键字。 */
@@ -237,8 +237,10 @@ export function SqlEditor({
   onCursor,
   onRun,
 }: SqlEditorProps) {
+  const t = useTranslate();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const interfaceText = useRef(new Compartment()).current;
   const language = useRef(new Compartment()).current;
   const [initial] = useState(() => ({
     doc: initialDoc,
@@ -267,7 +269,7 @@ export function SqlEditor({
       });
     } catch (err) {
       // 格式化库看不懂的写法（例如函数体）：原文不动，把原因告诉用户
-      toast(`没有格式化：${(err as Error).message}`, "error");
+      toast(t("editor.formatError", { error: (err as Error).message }), "error");
     }
   };
 
@@ -281,7 +283,7 @@ export function SqlEditor({
         selection: { anchor: initial.cursor },
         extensions: [
           baseExtensions,
-          placeholder("在这里编写 SQL，按 ⌘ ↵ 执行当前语句"),
+          interfaceText.of([]),
           language.of(languageExtension(dialect, schema, defaultSchema)),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
@@ -329,7 +331,16 @@ export function SqlEditor({
     };
     // 实例只在挂载时建一次；语言、结构、标记的变化由下面的 effect 派发进去
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial, language]);
+  }, [initial, language, interfaceText]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: interfaceText.reconfigure([
+        EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": t("nav.editor") }),
+        placeholder(t("editor.placeholder")),
+      ]),
+    });
+  }, [interfaceText, t]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

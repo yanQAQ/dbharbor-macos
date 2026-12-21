@@ -178,6 +178,7 @@
 }
 .dashboard-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 9px;
   margin-bottom: 16px;

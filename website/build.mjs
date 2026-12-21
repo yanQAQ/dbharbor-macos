@@ -26,6 +26,23 @@ const server = await createServer({
 });
 try {
   const { EngineMark } = await server.ssrLoadModule("/src/features/connections/EngineMark.tsx");
+  // Reuse the app's translated warnings without shipping the full catalogs twice.
+  const { locales } = await server.ssrLoadModule("/src/lib/i18n.ts");
+  const warnings = Object.fromEntries(
+    Object.entries(locales).map(([code, { messages }]) => [
+      code,
+      {
+        warning: messages["demo.warning"],
+        mobile: messages["demo.mobile"],
+        title: messages["status.enginePreview"],
+      },
+    ]),
+  );
+  await mkdir(destination + "/demo", { recursive: true });
+  await writeFile(
+    destination + "/demo/messages.js",
+    `export default ${JSON.stringify(warnings)};\n`,
+  );
   const engines = [
     ["postgres", "PostgreSQL"],
     ["mysql", "MySQL"],

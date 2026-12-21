@@ -16,23 +16,19 @@ concurrency:
 
 jobs:
   check:
-    name: 前端与 Rust 检查
+    name: Frontend and Rust
     runs-on: ubuntu-latest
     env:
       # 去掉全量 DWARF 调试符号可缩减 target/debug 体积逾六成并加快链接，防多数据源夹具占满构建机磁盘
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - name: 释放构建机空闲磁盘空间
+      - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
           df -h /
 
       - uses: actions/checkout@v7
-
-      # .cargo/config.toml 是给国内网络准备的中科大镜像；GitHub 机房直连 crates.io 更快
-      - name: 移除国内镜像配置
-        run: rm .cargo/config.toml
 
       - uses: pnpm/action-setup@v6
 
@@ -41,13 +37,13 @@ jobs:
           node-version: 20
           cache: pnpm
 
-      - name: 安装前端依赖
+      - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: 前端检查（类型 / lint / 格式）
+      - name: Check frontend and translations
         run: pnpm check
 
-      - name: 前端构建（Rust 编译时需要嵌入 dist）
+      - name: Build frontend for Tauri
         run: pnpm build
 
       # CI 固定 Rust 版本，保证 clippy 结果与开发机（2026-12 为 1.94.1）一致；升级本机 Rust 后同步改这里
@@ -60,7 +56,7 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: 安装 Tauri 的 Linux 系统依赖
+      - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
@@ -73,10 +69,10 @@ jobs:
 
       # 多数据源驱动集成测试对着 Docker 夹具跑；脚本带着夹具的环境变量执行测试，
       # 这时缺了夹具算失败而不是跳过（见 src-tauri/src/drivers/fixture.rs）
-      - name: 启动数据库夹具（MySQL、PostgreSQL、MariaDB、Redis、MongoDB、SQL Server、两台 sshd）
+      - name: Start database and SSH fixtures
         run: scripts/db-fixtures.sh up
         env:
           CI: "true"
 
-      - name: cargo test（带数据库夹具）
+      - name: Run Rust tests with fixtures
         run: scripts/db-fixtures.sh run

@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   Database,
@@ -12,7 +13,6 @@ import {
   type HarborIcon,
 } from "@/components/ui/icons";
 import { NAV_ITEMS } from "@/app/navigation";
-import { translate } from "@/lib/i18n";
 import { activateConnection } from "./access";
 import { CONNECTION_KIND_LABEL } from "./colors";
 import { requestCloseActiveTab, requestRefresh } from "@/app/events";
@@ -34,12 +34,17 @@ interface Item {
   readonly key: string;
   readonly label: string;
   readonly hint: string;
-  readonly section: "命令" | "连接" | "表与视图" | "函数与过程";
+  readonly section: "quick.commands" | "quick.connections" | "quick.tables" | "quick.routines";
   readonly icon: HarborIcon;
   readonly run: () => void | Promise<void>;
 }
 
-const SECTIONS: readonly Item["section"][] = ["命令", "连接", "表与视图", "函数与过程"];
+const SECTIONS: readonly Item["section"][] = [
+  "quick.commands",
+  "quick.connections",
+  "quick.tables",
+  "quick.routines",
+];
 const NO_OBJECTS: DbObject[] = [];
 
 /**
@@ -47,8 +52,9 @@ const NO_OBJECTS: DbObject[] = [];
  * 打开一个连接，或跳到已打开连接里的某张表、某个视图。
  */
 export function QuickOpen() {
+  const t = useTranslate();
   const setPickerOpen = useWorkspaceStore((state) => state.setPickerOpen);
-  const { locale, catalog } = useUiStore();
+  const catalog = useUiStore((state) => state.catalog);
   const select = useWorkspaceStore((state) => state.select);
   const setActive = useWorkspaceStore((state) => state.setActive);
   const tabs = useWorkspaceStore((state) => state.tabs);
@@ -60,26 +66,26 @@ export function QuickOpen() {
   const loadConnections = useConnectionsStore((state) => state.load);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<"全部" | Item["section"]>("全部");
+  const [scope, setScope] = useState<"home.all" | Item["section"]>("home.all");
   const [highlight, setHighlight] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 面板可能在"连接"页还没打开过的时候就被 ⌘K 叫出来，那时连接清单还没读
+  // 面板可能在“连接”页还没打开过的时候就被 ⌘K 叫出来，那时连接清单还没读
   useEffect(() => {
     if (!connectionsLoaded) void loadConnections();
   }, [connectionsLoaded, loadConnections]);
 
   const items = useMemo<Item[]>(() => {
-    // "关闭当前标签"靠工作区响应事件，只有工作区在屏幕上时才有意义
+    // “关闭当前标签”靠工作区响应事件，只有工作区在屏幕上时才有意义
     const canCloseTab =
       (tabs.length > 0 && view === "connections" && !catalog) || view === "editor";
     const commands: Item[] = [
       {
         key: "command:new-connection",
-        label: "新建连接…",
+        label: t("nav.new") + "…",
         hint: "⌘N",
-        section: "命令",
+        section: "quick.commands",
         icon: Plus,
         run: () => useConnectionFormStore.getState().openNew(),
       },
@@ -87,9 +93,9 @@ export function QuickOpen() {
         ? [
             {
               key: "command:close-tab",
-              label: "关闭当前标签",
+              label: t("quick.closeTab"),
               hint: "⌘W",
-              section: "命令" as const,
+              section: "quick.commands" as const,
               icon: X,
               run: () => requestCloseActiveTab(),
             },
@@ -97,25 +103,25 @@ export function QuickOpen() {
         : []),
       {
         key: "command:refresh",
-        label: "刷新当前视图",
+        label: t("quick.refresh"),
         hint: "⌘R",
-        section: "命令",
+        section: "quick.commands",
         icon: RefreshCw,
         run: () => requestRefresh(),
       },
       ...NAV_ITEMS.map((item): Item => ({
         key: "view:" + item.id,
-        label: translate(locale, `nav.${item.id}`),
+        label: t(`nav.${item.id}`),
         hint: "⌘" + item.shortcut,
-        section: "命令",
+        section: "quick.commands",
         icon: item.icon,
         run: () => useUiStore.getState().navigate(item.id),
       })),
       {
         key: "command:manage",
-        label: translate(locale, "nav.manage"),
+        label: t("nav.manage"),
         hint: "",
-        section: "命令",
+        section: "quick.commands",
         icon: Database,
         run: () => useUiStore.getState().showCatalog(),
       },
@@ -124,7 +130,7 @@ export function QuickOpen() {
       key: `connection:${connection.id}`,
       label: connection.name,
       hint: CONNECTION_KIND_LABEL[connection.kind] + " · " + connectionSummary(connection),
-      section: "连接",
+      section: "quick.connections",
       icon: Database,
       run: async () => {
         await activateConnection(connection.id);
@@ -137,7 +143,7 @@ export function QuickOpen() {
           key: `object:${tab.connectionId}:${objectKey(object)}`,
           label: object.name,
           hint: connections.find((connection) => connection.id === tab.connectionId)?.name ?? "",
-          section: "表与视图" as const,
+          section: "quick.tables" as const,
           icon: object.kind === "table" ? Table2 : Eye,
           run: () => {
             setActive(tab.connectionId);
@@ -150,7 +156,7 @@ export function QuickOpen() {
         key: `routine:${tab.connectionId}:${objectKey(object)}`,
         label: objectDisplayName(object),
         hint: connections.find((connection) => connection.id === tab.connectionId)?.name ?? "",
-        section: "函数与过程" as const,
+        section: "quick.routines" as const,
         icon: objectIcon(object.kind),
         run: () => {
           setActive(tab.connectionId);
@@ -159,12 +165,12 @@ export function QuickOpen() {
       })),
     );
     return [...commands, ...connectionItems, ...objectItems, ...routineItems];
-  }, [connections, objects, catalog, locale, select, setActive, tabs, view]);
+  }, [connections, objects, catalog, t, select, setActive, tabs, view]);
 
   const needle = query.trim().toLowerCase();
   const visible = items.filter(
     (item) =>
-      (scope === "全部" || item.section === scope) &&
+      (scope === "home.all" || item.section === scope) &&
       (!needle || (item.label + " " + item.hint).toLowerCase().includes(needle)),
   );
   const indexByKey = new Map(visible.map((item, i) => [item.key, i]));
@@ -173,7 +179,7 @@ export function QuickOpen() {
 
   const run = async (item: Item | undefined) => {
     if (!item || busy) return;
-    if (item.section === "命令") {
+    if (item.section === "quick.commands") {
       // 先收起面板再执行：有的命令会打开别的对话框，不能叠在面板上面
       close();
       try {
@@ -215,14 +221,15 @@ export function QuickOpen() {
       title={
         <span className="flex items-center gap-2">
           <Search size={16} />
-          快速打开
+          {t("quick.title")}
         </span>
       }
       onClose={close}
       width="max-w-xl"
       footer={
         <span className="flex w-full items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-          <span className="mr-auto">{visible.length} 项</span> ↑↓ 选择 <span>↵ 打开</span> Esc 关闭
+          <span className="mr-auto">{t("quick.count", { count: visible.length })}</span> ↑↓{" "}
+          {t("quick.select")} <span>↵ {t("home.launch")}</span> Esc {t("common.close")}
         </span>
       }
     >
@@ -237,11 +244,11 @@ export function QuickOpen() {
             setHighlight(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="搜索名称、主机、类型或命令…"
-          aria-label="搜索命令、连接、表或视图"
+          placeholder={t("quick.search")}
+          aria-label={t("nav.search")}
         />
         <div className="flex flex-wrap gap-1 text-xs">
-          {(["全部", ...SECTIONS] as const).map((section) => (
+          {(["home.all", ...SECTIONS] as const).map((section) => (
             <button
               type="button"
               key={section}
@@ -253,18 +260,18 @@ export function QuickOpen() {
                 inputRef.current?.focus();
               }}
             >
-              {section}
+              {t(section)}
             </button>
           ))}
         </div>
         {error && <Alert>{error}</Alert>}
         {connectionsError && <Alert>{connectionsError}</Alert>}
         {!connectionsLoaded && (
-          <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400">正在读取连接…</p>
+          <p className="px-1 text-xs text-neutral-500 dark:text-neutral-400">{t("home.loading")}</p>
         )}
         {visible.length === 0 ? (
           <p className="px-1 py-6 text-center text-[13px] text-neutral-500 dark:text-neutral-400">
-            没有匹配「{query.trim()}」的内容
+            {t("quick.empty", { query: query.trim() })}
           </p>
         ) : (
           <div className="flex max-h-[45vh] flex-col gap-3 overflow-y-auto">
@@ -274,7 +281,7 @@ export function QuickOpen() {
               return (
                 <div key={section}>
                   <div className="px-1 pb-1 text-xs font-semibold text-neutral-500 dark:text-neutral-400">
-                    {section}
+                    {t(section)}
                   </div>
                   <ul>
                     {sectionItems.map((item) => {
@@ -300,7 +307,11 @@ export function QuickOpen() {
                             <Icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />
                             <span className="min-w-0 flex-1 truncate">
                               {/* 连接名、表名用等宽字体；命令是普通文字 */}
-                              <span className={item.section === "命令" ? undefined : "font-mono"}>
+                              <span
+                                className={
+                                  item.section === "quick.commands" ? undefined : "font-mono"
+                                }
+                              >
                                 {item.label}
                               </span>
                               {item.hint && (

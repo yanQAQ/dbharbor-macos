@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/IconButton";
@@ -37,9 +38,10 @@ interface ResultGridProps {
 
 /**
  * 查询结果的网格。只画看得见的那几十行（行高固定），所以十万行滚动起来也是一个速度；
- * 列宽只按开头的一部分估一次。这里是只读的：格子不能编辑，写数据请走"连接"视图的网格。
+ * 列宽只按开头的一部分估一次。这里是只读的：格子不能编辑，写数据请走“连接”视图的网格。
  */
 export function ResultGrid({ rows, label }: ResultGridProps) {
+  const t = useTranslate();
   const scrollRef = useRef<HTMLDivElement>(null);
   const frame = useRef<number | null>(null);
   const [range, setRange] = useState({ start: 0, end: 0 });
@@ -128,7 +130,7 @@ export function ResultGrid({ rows, label }: ResultGridProps) {
               className="sticky left-0 z-20 shrink-0 border-r border-neutral-200 bg-neutral-100 px-2 text-right text-[11px] leading-[30px] tabular-nums dark:border-neutral-800 dark:bg-neutral-900"
               style={{ width: INDEX_WIDTH }}
             >
-              行
+              #
             </div>
             {rows.columns.map((column, col) => (
               <div
@@ -212,7 +214,7 @@ export function ResultGrid({ rows, label }: ResultGridProps) {
           </pre>
           <IconButton
             icon={Copy}
-            label="复制这个值"
+            label={t("result.copy")}
             onClick={() => void copyText(selectedCell.value ?? "")}
           />
         </div>

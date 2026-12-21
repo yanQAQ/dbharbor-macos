@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useRef, useState } from "react";
 import { ListFilter, LockKeyhole, Plus, X } from "@/components/ui/icons";
 import { useCloseActiveTabEffect } from "@/app/events";
@@ -19,6 +20,7 @@ import { connectionSummary } from "./summary";
 
 /** 已打开连接的工作区：顶部是标签栏，下面左侧对象树、右侧详情。 */
 export function Workspace() {
+  const t = useTranslate();
   const tabs = useWorkspaceStore((state) => state.tabs);
   const activeId = useWorkspaceStore((state) => state.activeId);
   const setActive = useWorkspaceStore((state) => state.setActive);
@@ -47,7 +49,7 @@ export function Workspace() {
       return;
     }
     const name =
-      connections.find((connection) => connection.id === tab.connectionId)?.name ?? "这个连接";
+      connections.find((connection) => connection.id === tab.connectionId)?.name ?? t("tab.this");
     setClosing({ connectionId: tab.connectionId, name, pending });
   };
 
@@ -105,9 +107,9 @@ export function Workspace() {
       )}
       {closing && (
         <ConfirmDialog
-          title="关闭这个连接？"
-          description={`「${closing.name}」里有 ${closing.pending} 处修改尚未提交，关闭标签会丢掉它们。`}
-          confirmLabel="放弃修改并关闭"
+          title={t("tab.close")}
+          description={t("tab.warning", { name: closing.name, count: closing.pending })}
+          confirmLabel={t("tab.discard")}
           destructive
           onConfirm={confirmClose}
           onClose={() => setClosing(null)}
@@ -127,17 +129,18 @@ interface TabBarProps {
 }
 
 function TabBar({ tabs, connections, activeId, onActivate, onClose, onAdd }: TabBarProps) {
+  const t = useTranslate();
   const active = tabs.find((tab) => tab.connectionId === activeId);
 
   return (
     <div className="flex h-9 shrink-0 items-end gap-1 overflow-x-auto border-b border-neutral-200 bg-neutral-100/70 px-2 dark:border-neutral-800 dark:bg-neutral-900/60">
       <IconButton
         icon={ListFilter}
-        label="管理连接"
+        label={t("nav.manage")}
         className="mb-0.5 shrink-0"
         onClick={() => useUiStore.getState().showCatalog()}
       />
-      <div role="tablist" aria-label="已打开的连接" className="flex items-end gap-1">
+      <div role="tablist" aria-label={t("tab.open")} className="flex items-end gap-1">
         {tabs.map((tab) => (
           <TabItem
             key={tab.connectionId}
@@ -149,14 +152,14 @@ function TabBar({ tabs, connections, activeId, onActivate, onClose, onAdd }: Tab
           />
         ))}
       </div>
-      <IconButton icon={Plus} label="打开连接（⌘T）" onClick={onAdd} className="mb-0.5" />
+      <IconButton icon={Plus} label={t("tab.openMore")} onClick={onAdd} className="mb-0.5" />
       {active && (
         <div className="ml-auto flex shrink-0 items-center gap-2 pb-1.5 pr-1 text-[11px] text-neutral-500 dark:text-neutral-400">
           <span className="tabular-nums">{active.engine}</span>
           {active.readOnly && (
             <span className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-400">
               <LockKeyhole className="h-3 w-3" aria-hidden />
-              只读连接
+              {t("connections.readonly")}
             </span>
           )}
         </div>
@@ -174,8 +177,9 @@ interface TabItemProps {
 }
 
 function TabItem({ tab, connection, active, onActivate, onClose }: TabItemProps) {
+  const t = useTranslate();
   const pending = usePendingStore((state) => state.countForConnection(tab.connectionId));
-  const name = connection?.name ?? "（连接已删除）";
+  const name = connection?.name ?? t("tab.removed");
 
   return (
     <div
@@ -202,20 +206,20 @@ function TabItem({ tab, connection, active, onActivate, onClose }: TabItemProps)
       {connection?.readOnly && (
         <LockKeyhole
           className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400"
-          aria-label="只读连接"
+          aria-label={t("connections.readonly")}
         />
       )}
       {pending > 0 && (
         <span
           className="rounded-full bg-amber-500/15 px-1.5 text-[10px] leading-4 font-medium text-amber-700 tabular-nums dark:text-amber-400"
-          title={`${pending} 处修改尚未提交`}
+          title={`${pending} ${t("status.pendingSuffix")}`}
         >
           {pending}
         </span>
       )}
       <button
         type="button"
-        aria-label={`关闭 ${name}`}
+        aria-label={t("tab.closeName", { name })}
         onClick={(event) => {
           event.stopPropagation();
           onClose(tab);

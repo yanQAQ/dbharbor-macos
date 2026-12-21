@@ -15,6 +15,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/app/AppShell";
 import { Markdown } from "@/features/ai/Markdown";
+import { applyLocale, localeCodes, translate } from "@/lib/i18n";
 import { APP_VERSION } from "@/lib/version";
 import { ensureConnected } from "@/features/editor/run";
 import { isWrite } from "@/features/editor/shared";
@@ -880,7 +881,7 @@ async function run(
     storage: true,
   });
 
-  // ---- P9 打磨：内置帮助面板（? / Tab / Esc）与中英界面即时切换 ----
+  // ---- P9 打磨：内置帮助面板（? / Tab / Esc）与多语言即时切换 ----
   await runP9PolishScenario();
 
   // ---- 清理 ----
@@ -7289,33 +7290,23 @@ async function runP9PolishScenario(): Promise<void> {
       `inInput=${suppressedInInput}, title=${hasTitle}, blockedCmd=${blockedCmdWhileOpen}`,
     );
 
-    // 3. 设置页即时切换中英双语并还原默认简体中文
-    const localeBox = document.querySelector<HTMLElement>("[data-locale-control]");
-    const enBtn = Array.from(localeBox?.querySelectorAll("button") ?? []).find(
-      (b) => b.textContent?.trim() === "English",
-    );
-    const zhBtn = Array.from(localeBox?.querySelectorAll("button") ?? []).find(
-      (b) => b.textContent?.trim() === "简体中文",
-    );
-    enBtn?.click();
-    await waitFor("P9 切换为英文界面", () =>
-      document.documentElement.lang === "en-US" &&
-      document.body.innerText.includes("Appearance & Language")
-        ? true
-        : null,
-    );
-    const enOk =
-      document.documentElement.lang === "en-US" &&
-      document.body.innerText.includes("Appearance & Language");
-    zhBtn?.click();
-    await waitFor("P9 还原为简体中文界面", () =>
-      document.documentElement.lang === "zh-CN" && document.body.innerText.includes("外观与语言")
-        ? true
-        : null,
-    );
-    const zhOk =
-      document.documentElement.lang === "zh-CN" && document.body.innerText.includes("外观与语言");
-    check("P9：中英双语即时切换并还原默认简体中文", enOk && zhOk, `en=${enOk}, zh=${zhOk}`);
+    const picker = document.querySelector<HTMLSelectElement>("[data-locale-control]");
+    if (!picker) throw new Error("找不到语言选择器");
+    for (const code of localeCodes) {
+      picker.value = code;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor("P9 " + code, () =>
+        document.documentElement.lang === code &&
+        document.body.innerText.includes(translate(code, "settings.appearance"))
+          ? true
+          : null,
+      );
+      check(
+        "P9 界面语言 " + code,
+        picker.value === code && useUiStore.getState().locale === code,
+        picker.value,
+      );
+    }
   } finally {
     useUiStore.getState().setHelpOpen(false);
     useUiStore.getState().setLocale(prevLocale);
@@ -7416,6 +7407,9 @@ async function main(): Promise<void> {
   });
 }
 
+// Keep Chinese text assertions deterministic without changing the saved preference.
+useUiStore.setState({ locale: "zh-CN" });
+applyLocale("zh-CN");
 applyTheme(readThemePreference());
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("找不到 #root 挂载点");

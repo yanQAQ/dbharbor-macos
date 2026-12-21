@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "@/components/ui/icons";
 import { IconButton } from "./IconButton";
@@ -36,12 +37,13 @@ export function Modal({
   children,
   footer,
   width = "max-w-lg",
-  closeLabel = "关闭",
+  closeLabel,
   ariaLabel,
   bodyClassName,
   footerClassName,
   dataHelpModal,
 }: ModalProps) {
+  const t = useTranslate();
   // 用 ref 保存最新 onClose，使入栈 / 出栈仅跟随挂载生命周期，避免父组件重渲染把下层弹窗顶到栈顶
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -137,7 +139,7 @@ export function Modal({
               <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{subtitle}</p>
             )}
           </div>
-          <IconButton icon={X} label={closeLabel} onClick={onClose} />
+          <IconButton icon={X} label={closeLabel ?? t("common.close")} onClick={onClose} />
         </header>
         <div className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", bodyClassName)}>
           {children}
@@ -175,6 +177,7 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
+  const t = useTranslate();
   return (
     <Modal
       title={title}
@@ -187,7 +190,7 @@ export function ConfirmDialog({
             onClick={onClose}
             className="h-8 rounded-lg px-3 text-[13px] font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            取消
+            {t("common.cancel")}
           </button>
           <button
             type="button"

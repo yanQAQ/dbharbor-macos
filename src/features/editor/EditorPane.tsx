@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { RawRows, SchemaEntry } from "@/lib/types";
 import { useEditorStore, type EditorTab, type Run, type SplitState } from "@/stores/editor";
@@ -43,6 +44,7 @@ export function EditorPane({
   onUndo,
   onExport,
 }: EditorPaneProps) {
+  const t = useTranslate();
   const paneRef = useRef<HTMLDivElement>(null);
   const setTab = useEditorStore((state) => state.setTab);
   // ref 回调保持稳定：每次渲染都换一个的话，React 会先解绑再绑一遍
@@ -112,7 +114,7 @@ export function EditorPane({
           <div
             role="separator"
             aria-orientation="horizontal"
-            aria-label="调整结果面板的高度"
+            aria-label={t("editor.resize")}
             onMouseDown={startResize}
             className="h-1.5 shrink-0 cursor-row-resize border-t border-neutral-200 bg-neutral-100 transition-colors hover:border-blue-400 hover:bg-blue-100 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-blue-500 dark:hover:bg-blue-950/60"
           />
@@ -128,25 +130,26 @@ export function EditorPane({
 }
 
 function Shortcuts() {
+  const t = useTranslate();
   return (
-    <p className="flex h-8 shrink-0 items-center gap-4 overflow-hidden border-t border-neutral-200 bg-neutral-100/60 px-3 text-[11px] whitespace-nowrap text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900/40 dark:text-neutral-400">
+    <p className="flex h-8 shrink-0 items-center gap-4 overflow-x-auto border-t border-neutral-200 bg-neutral-100/60 px-3 text-[11px] whitespace-nowrap text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900/40 dark:text-neutral-400">
       <span>
-        <Kbd>⌘⏎</Kbd> 执行当前语句（有选中就执行选中的）
+        <Kbd>⌘⏎</Kbd> {t("help.sc.run")}
       </span>
       <span>
-        <Kbd>⇧⌘⏎</Kbd> 执行全部
+        <Kbd>⇧⌘⏎</Kbd> {t("editor.all")}
       </span>
       <span>
         <Kbd>⌘E</Kbd> EXPLAIN
       </span>
       <span>
-        <Kbd>⇧⌘F</Kbd> 格式化
+        <Kbd>⇧⌘F</Kbd> {t("editor.format")}
       </span>
       <span>
-        <Kbd>⌘/</Kbd> 注释
+        <Kbd>⌘/</Kbd> {t("editor.comment")}
       </span>
       <span>
-        <Kbd>⌥拖动</Kbd> 多光标
+        <Kbd>{t("editor.drag")}</Kbd> {t("editor.multi")}
       </span>
     </p>
   );

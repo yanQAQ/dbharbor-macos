@@ -1,3 +1,5 @@
+import type { Translator } from "@/lib/i18n";
+import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlignLeft,
@@ -48,9 +50,9 @@ const DEFAULT_RESULT_HEIGHT = 260;
 const attempted = new Set<string>();
 
 /** 打开一条连接；连不上时把原因告诉用户（这条标签照样可以编辑，只是执行不了）。 */
-function connectNotice(connectionId: string, name: string): void {
+function connectNotice(t: Translator, connectionId: string, name: string): void {
   ensureConnected(connectionId).catch((err: unknown) => {
-    toast(`连不上「${name}」：${errorMessage(err)}`, "error");
+    toast(t("editor.connect", { name, error: errorMessage(err) }), "error");
   });
 }
 
@@ -64,6 +66,7 @@ function dialectOf(kind: string | undefined): SqlDialectName {
  * 只读的直接出结果，写语句弹出确认卡片。这里是界面的入口，执行逻辑在 run.ts。
  */
 export function EditorView() {
+  const t = useTranslate();
   const tabs = useEditorStore((state) => state.tabs);
   const activeId = useEditorStore((state) => state.activeId);
   const awaiting = useEditorStore((state) => state.awaiting);
@@ -127,8 +130,8 @@ export function EditorView() {
     const key = `${tab.id}:${tab.connectionId}`;
     if (attempted.has(key)) return;
     attempted.add(key);
-    connectNotice(tab.connectionId, target.name);
-  }, [hydrated, activeId, workspaceTabs, connections]);
+    connectNotice(t, tab.connectionId, target.name);
+  }, [hydrated, activeId, workspaceTabs, connections, t]);
 
   const onReady = useCallback((id: string, handle: SqlEditorHandle | null) => {
     if (handle) handles.current.set(id, handle);
@@ -159,7 +162,7 @@ export function EditorView() {
       if (!parts) return;
       const part = parts[0];
       if (parts.length !== 1 || !part?.isQuery || isWrite(part) || part.refused) {
-        toast("请选中一条可执行的只读 SELECT 查询", "info");
+        toast(t("editor.select"), "info");
         return;
       }
       if (
@@ -197,8 +200,9 @@ export function EditorView() {
     if (connectionId !== "") {
       attempted.add(`${tab.id}:${connectionId}`);
       connectNotice(
+        t,
         connectionId,
-        connections.find((candidate) => candidate.id === connectionId)?.name ?? "这个连接",
+        connections.find((candidate) => candidate.id === connectionId)?.name ?? t("tab.this"),
       );
     }
   };
@@ -248,11 +252,11 @@ export function EditorView() {
           className="shrink-0 rounded-none border-x-0 border-t-0"
           action={
             <Button size="sm" variant="ghost" onClick={() => setStorageError(null)}>
-              知道了
+              {t("editor.dismiss")}
             </Button>
           }
         >
-          查询历史和草稿存不下来（{storageError}）。编辑和执行不受影响，但关掉应用后草稿会丢。
+          {t("editor.storage", { error: storageError })}
         </Alert>
       )}
       <TabBar
@@ -271,7 +275,7 @@ export function EditorView() {
         disabled={busy || pending !== null}
         onActivate={(id) => useEditorStore.getState().setActive(id)}
         onRename={(id, title) =>
-          useEditorStore.getState().setTab(id, { title: title.trim() || "查询" })
+          useEditorStore.getState().setTab(id, { title: title.trim() || t("editor.query") })
         }
         onClose={requestClose}
         onAdd={newTab}
@@ -354,7 +358,7 @@ export function EditorView() {
           onDone={(report) => {
             const connectionId = pending[1]?.proposal.connectionId;
             pending[1]?.settle(report);
-            if (connectionId) toastExecuted(connectionId, report, "已执行");
+            if (connectionId) toastExecuted(connectionId, report, t("editor.executed"));
           }}
         />
       )}
@@ -392,13 +396,13 @@ export function EditorView() {
       )}
       {closing && (
         <ConfirmDialog
-          title="关闭这个标签？"
+          title={t("editor.closeTitle")}
           description={
             running[closing.id]
-              ? `「${closing.title}」还在执行：关掉后剩下的语句不再执行，草稿也会丢掉。要留着这份草稿，请先存成收藏。`
-              : `「${closing.title}」里的内容会丢掉（只存在草稿里）。要留着它，请先存成收藏。`
+              ? t("editor.runningClose", { name: closing.title })
+              : t("editor.closeDraft", { name: closing.title })
           }
-          confirmLabel="关闭标签"
+          confirmLabel={t("editor.close")}
           destructive
           onConfirm={() => {
             useEditorStore.getState().closeTab(closing.id);
@@ -451,12 +455,13 @@ function TabBar({
   onPick,
   onTogglePanel,
 }: TabBarProps) {
+  const t = useTranslate();
   const active = tabs.find((tab) => tab.id === activeId) ?? null;
   return (
     <div className="flex h-11 shrink-0 items-center gap-1 border-b border-neutral-200 bg-neutral-100/70 px-2 dark:border-neutral-800 dark:bg-neutral-900/60">
       <div
         role="tablist"
-        aria-label="查询标签"
+        aria-label={t("editor.tabs")}
         className="flex min-w-0 items-center gap-1 overflow-x-auto"
       >
         {tabs.map((tab) => (
@@ -470,29 +475,29 @@ function TabBar({
           />
         ))}
       </div>
-      <IconButton icon={Plus} label="新建查询" onClick={onAdd} className="shrink-0" />
+      <IconButton icon={Plus} label={t("editor.new")} onClick={onAdd} className="shrink-0" />
       {active && (
         <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
           <Database size={15} className={connected ? "text-emerald-600" : "text-neutral-400"} />
           <Select
-            aria-label="这个标签使用的连接"
-            title="在这个标签里执行语句、补全表名列名的连接"
+            aria-label={t("editor.connection")}
+            title={t("editor.connectionHint")}
             className="h-7 max-w-48 text-xs"
             value={active.connectionId ?? ""}
             disabled={disabled}
             onChange={(event) => onPick(active.id, event.target.value)}
           >
-            <option value="">选择连接…</option>
+            <option value="">{t("editor.pick")}</option>
             {active.connectionId !== null &&
               !connections.some((item) => item.id === active.connectionId) && (
-                <option value={active.connectionId}>（连接已删除）</option>
+                <option value={active.connectionId}>{t("tab.removed")}</option>
               )}
             {connections
               .filter((connection) => isSqlKind(connection.kind))
               .map((connection) => (
                 <option key={connection.id} value={connection.id}>
                   {connection.name}
-                  {connection.readOnly ? "（只读）" : ""}
+                  {connection.readOnly ? t("editor.readonly") : ""}
                 </option>
               ))}
           </Select>
@@ -502,27 +507,27 @@ function TabBar({
           {readOnly && (
             <span
               className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400"
-              title="只读连接：这里不提供任何写入口，后端也会拒绝"
+              title={t("editor.noWrite")}
             >
               <LockKeyhole className="h-3 w-3" aria-hidden />
-              只读
+              {t("home.readonly")}
             </span>
           )}
           <PanelToggle
             icon={History}
-            label="查询历史"
+            label={t("editor.history")}
             active={sidePanel === "history"}
             onClick={() => onTogglePanel("history")}
           />
           <PanelToggle
             icon={Star}
-            label="收藏"
+            label={t("nav.favorites")}
             active={sidePanel === "favorites"}
             onClick={() => onTogglePanel("favorites")}
           />
           <PanelToggle
             icon={Braces}
-            label="片段"
+            label={t("editor.snippets")}
             active={sidePanel === "snippets"}
             onClick={() => onTogglePanel("snippets")}
           />
@@ -569,13 +574,14 @@ function TabItem({
   onRename: (title: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslate();
   const [editing, setEditing] = useState<string | null>(null);
   return (
     <div
       role="tab"
       aria-selected={active}
       tabIndex={0}
-      title={`${tab.title}（双击改名）`}
+      title={`${tab.title} · ${t("editor.rename")}`}
       onClick={onActivate}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -593,7 +599,7 @@ function TabItem({
     >
       {editing !== null ? (
         <input
-          aria-label="标签的名字"
+          aria-label={t("editor.tabName")}
           className="h-5 w-32 rounded border border-blue-500 bg-transparent px-1 text-xs outline-none"
           value={editing}
           autoFocus
@@ -625,7 +631,7 @@ function TabItem({
       )}
       <button
         type="button"
-        aria-label={`关闭 ${tab.title}`}
+        aria-label={t("tab.closeName", { name: tab.title })}
         onClick={(event) => {
           event.stopPropagation();
           onClose();
@@ -663,6 +669,7 @@ function Toolbar({
   onFavorite: () => void;
   onSnippet: () => void;
 }) {
+  const t = useTranslate();
   const fresh =
     split !== undefined && split.doc === tab.sql && split.connectionId === tab.connectionId;
   // 拆分时就看得出不让执行的语句单独说，不算进"写操作"里
@@ -675,11 +682,11 @@ function Toolbar({
         size="sm"
         onClick={() => onRun("current")}
         disabled={!canRun}
-        title="执行当前语句或选中内容（⌘ ↵）"
+        title={t("help.sc.run") + " (⌘ ↵)"}
         data-run="current"
       >
         <Play className="h-3.5 w-3.5" aria-hidden />
-        执行 <kbd className="font-sans text-[10px] opacity-80">⌘ ↵</kbd>
+        {t("editor.run")} <kbd className="font-sans text-[10px] opacity-80">⌘ ↵</kbd>
       </Button>
       <Button
         size="sm"
@@ -687,29 +694,29 @@ function Toolbar({
         disabled={!canRun || !fresh || split.parts.length === 0}
         data-run="all"
       >
-        执行全部
+        {t("editor.all")}
       </Button>
       <Button
         size="sm"
-        title="将当前或选中的单条只读查询全量导出到 CSV"
+        title={t("editor.csvHint")}
         onClick={onBulk}
         disabled={!canRun || !tab.sql.trim()}
         data-bulk-export
       >
         <Download className="size-3.5" aria-hidden />
-        全量 CSV
+        {t("editor.csv")}
       </Button>
       <Button
         size="sm"
         onClick={onJoin}
         disabled={!canRun}
-        title="关联两个独立 SQL 连接，可跨服务器和数据库类型"
+        title={t("editor.joinHint")}
         data-join-open
       >
-        联合查询
+        {t("editor.join")}
       </Button>
       <Button
-        title="查看执行计划（⌘E）"
+        title={t("help.sc.explain") + " (⌘E)"}
         size="sm"
         onClick={() => onRun("explain")}
         disabled={!canRun}
@@ -718,16 +725,16 @@ function Toolbar({
         EXPLAIN
       </Button>
       <span className="mx-1 h-5 w-px bg-neutral-200 dark:bg-neutral-800" aria-hidden />
-      <IconButton icon={AlignLeft} label="格式化（⇧⌘F）" onClick={onFormat} />
+      <IconButton icon={AlignLeft} label={t("editor.format") + " (⇧⌘F)"} onClick={onFormat} />
       <IconButton
         icon={Star}
-        label="存为收藏"
+        label={t("editor.favorite")}
         onClick={onFavorite}
         disabled={tab.sql.trim() === ""}
       />
       <IconButton
         icon={Braces}
-        label="存为片段"
+        label={t("editor.snippet")}
         onClick={onSnippet}
         disabled={tab.sql.trim() === ""}
       />
@@ -737,18 +744,18 @@ function Toolbar({
       >
         {fresh && split.parts.length > 0 && (
           <span className="tabular-nums">
-            {split.parts.length} 句
-            {writable.length > 0 && ` · ${writable.length} 句写操作（执行前要确认）`}
+            {t("editor.count", { count: split.parts.length })}
+            {writable.length > 0 && " · " + t("editor.writes", { count: writable.length })}
           </span>
         )}
         {fresh && split.error && (
           <span className="truncate text-amber-700 dark:text-amber-400" title={split.error}>
-            整段没法按语句拆开：执行时请选中那一句
+            {t("editor.split")}
           </span>
         )}
         {fresh && refused.length > 0 && (
           <span className="text-red-600 dark:text-red-400" title={refused[0]?.refused ?? ""}>
-            有 {refused.length} 句不让执行
+            {t("editor.refused", { count: refused.length })}
           </span>
         )}
       </div>
@@ -757,12 +764,13 @@ function Toolbar({
 }
 
 function EmptyState({ onAdd }: { onAdd: () => void }) {
+  const t = useTranslate();
   return (
     <div className="flex flex-col items-center justify-center gap-3 p-10 text-center">
-      <p className="text-[13px] text-neutral-500 dark:text-neutral-400">没有打开的查询。</p>
+      <p className="text-[13px] text-neutral-500 dark:text-neutral-400">{t("editor.empty")}</p>
       <Button variant="primary" onClick={onAdd}>
         <Plus className="h-4 w-4" aria-hidden />
-        新建查询
+        {t("editor.new")}
       </Button>
     </div>
   );

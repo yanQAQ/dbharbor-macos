@@ -1,3 +1,4 @@
+import { currentTranslation } from "@/lib/useTranslate";
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { errorMessage } from "@/lib/error";
@@ -39,7 +40,7 @@ export const useUpdates = create<Updates>()((set, get) => ({
       localStorage.setItem(STARTUP, enabled ? "1" : "0");
       set({ startup: enabled });
     } catch {
-      set({ error: "无法保存启动检查偏好" });
+      set({ error: currentTranslation("updates.saveError") });
     }
   },
   check: async () => {

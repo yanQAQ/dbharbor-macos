@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { BulkDialog } from "@/features/jobs/BulkDialog";
 import { JobActivity, Waiting } from "@/features/jobs/Activity";
 import { useState, type ReactNode } from "react";
@@ -20,7 +21,7 @@ import { cn } from "@/lib/cn";
 import type { RawRows } from "@/lib/types";
 import type { Run, StatementRun } from "@/stores/editor";
 import { ResultGrid } from "./ResultGrid";
-import { STATUS_LABEL, STATUS_TONE, formatDuration, isPlan } from "./shared";
+import { STATUS_TONE, formatDuration, isPlan } from "./shared";
 
 /** 状态旁边的小图标。 */
 const STATUS_ICON: Readonly<Record<string, typeof CircleCheck>> = {
@@ -48,6 +49,7 @@ interface ResultPanelProps {
  * 闸门的拦截原因、数据库的报错都原样显示；结果未知时明说不知道有没有生效。
  */
 export function ResultPanel({ run, onUndo, onExport }: ResultPanelProps) {
+  const t = useTranslate();
   const [bulk, setBulk] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
 
@@ -70,7 +72,7 @@ export function ResultPanel({ run, onUndo, onExport }: ResultPanelProps) {
     <div className="flex h-full min-h-0 flex-col bg-neutral-50 dark:bg-neutral-950">
       <div
         role="tablist"
-        aria-label="这次执行里的语句"
+        aria-label={t("result.statements")}
         className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-200 px-2 dark:border-neutral-800"
       >
         {run.statements.length > 1 &&
@@ -83,7 +85,7 @@ export function ResultPanel({ run, onUndo, onExport }: ResultPanelProps) {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                title={`${STATUS_LABEL[item.status]}：${item.sql.slice(0, 300)}`}
+                title={`${t(`result.${item.status}`)} · ${item.sql.slice(0, 300)}`}
                 onClick={() => setPicked(position)}
                 className={cn(
                   "flex h-6 shrink-0 items-center gap-1 rounded px-2 text-xs transition-colors",
@@ -105,14 +107,14 @@ export function ResultPanel({ run, onUndo, onExport }: ResultPanelProps) {
           })}
         {statement && (
           <div className="ml-auto flex shrink-0 items-center gap-2 pl-2 text-xs text-neutral-500 dark:text-neutral-400">
-            <span className="tabular-nums">{STATUS_LABEL[statement.status]}</span>
+            <span className="tabular-nums">{t(`result.${statement.status}`)}</span>
             {statement.elapsedMs !== null && (
               <span className="tabular-nums">{formatDuration(statement.elapsedMs)}</span>
             )}
             {statement.result && (
               <>
                 <span className="tabular-nums" data-result-rows={statement.result.rows.length}>
-                  {statement.result.rows.length} 行
+                  {t("result.rows", { count: statement.result.rows.length })}
                 </span>
                 {statement.result.rows.length > 0 && (
                   <Button
@@ -120,12 +122,12 @@ export function ResultPanel({ run, onUndo, onExport }: ResultPanelProps) {
                     onClick={() => onExport(statement.result as RawRows, run.connectionId)}
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden />
-                    {statement.result.truncated ? "导出已取回" : "导出"}
+                    {statement.result.truncated ? t("result.fetched") : t("result.export")}
                   </Button>
                 )}
                 {statement.result.truncated && run.connectionId && !statement.write && (
                   <Button size="sm" onClick={() => setBulk(statement.sql)}>
-                    全量 CSV
+                    {t("editor.csv")}
                   </Button>
                 )}
               </>
@@ -157,6 +159,7 @@ function StatementDetail({
   run: Run;
   onUndo: (changeId: string) => void;
 }) {
+  const t = useTranslate();
   const result = statement.result;
 
   if (result) {
@@ -177,7 +180,7 @@ function StatementDetail({
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="min-h-0 flex-1">
-          <ResultGrid rows={result} label={`结果（${statement.verb}）`} />
+          <ResultGrid rows={result} label={t("result.title", { verb: statement.verb })} />
         </div>
         {result.truncated && <Truncated rows={result.rows.length} />}
       </div>
@@ -191,13 +194,13 @@ function StatementDetail({
         <div className="flex items-center gap-2 text-green-700 dark:text-green-400">
           <ShieldCheck className="h-4 w-4" aria-hidden />
           <span className="text-[13px] font-medium">
-            已执行：{report.statements} 条语句，影响 {report.rowsAffected} 行
+            {t("result.summary", { count: report.statements, rows: report.rowsAffected })}
           </span>
         </div>
         {report.undoable && (
           <Button size="sm" className="mt-3" onClick={() => onUndo(report.changeId)}>
             <Undo2 className="h-3.5 w-3.5" aria-hidden />
-            撤销这次修改
+            {t("result.undo")}
           </Button>
         )}
       </Centered>
@@ -209,9 +212,10 @@ function StatementDetail({
 
 /** 结果被行数上限截断时的说明。 */
 function Truncated({ rows }: { rows: number }) {
+  const t = useTranslate();
   return (
     <p className="shrink-0 border-t border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
-      只预览了前 {rows} 行。需要全部数据时，点「全量 CSV」重新执行只读查询并导出。
+      {t("result.truncated", { rows })}
     </p>
   );
 }
@@ -225,6 +229,7 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
+  const t = useTranslate();
   const error = statement.error ? (
     <pre className="mt-1 max-w-2xl text-left font-mono text-xs leading-5 whitespace-pre-wrap break-words text-neutral-800 dark:text-neutral-100">
       {statement.error}
@@ -241,11 +246,11 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
                 <JobActivity id={run.connectingId} />
               </div>
             ) : (
-              <Waiting label="正在连接数据库" startedAt={run.startedAt} />
+              <Waiting label={t("result.connecting")} startedAt={run.startedAt} />
             )}
           </Centered>
         );
-      return <Centered>正在等待前面的语句完成</Centered>;
+      return <Centered>{t("result.waiting")}</Centered>;
     case "running":
       return (
         <Centered>
@@ -253,7 +258,10 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
             {statement.jobId ? (
               <JobActivity id={statement.jobId} />
             ) : (
-              <Waiting label="正在评估语句" startedAt={statement.startedAt ?? run.startedAt} />
+              <Waiting
+                label={t("result.assessing")}
+                startedAt={statement.startedAt ?? run.startedAt}
+              />
             )}
           </div>
         </Centered>
@@ -263,7 +271,7 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
         <Centered>
           <CircleHelp className="size-4 text-amber-600" aria-hidden />
           <span className="text-[13px] text-neutral-600 dark:text-neutral-400">
-            等待你在确认卡片上决定
+            {t("result.confirm")}
           </span>
         </Centered>
       );
@@ -272,29 +280,27 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
         <Centered>
           <CircleCheck className="h-4 w-4 text-green-700 dark:text-green-400" aria-hidden />
           <span className="text-[13px] text-neutral-600 dark:text-neutral-400">
-            语句已执行，没有返回结果。
+            {t("result.noData")}
           </span>
         </Centered>
       );
     case "failed":
       return (
-        <NoticeBox tone="error" title="执行失败，后面的语句没有执行">
+        <NoticeBox tone="error" title={t("result.failure")}>
           {error}
         </NoticeBox>
       );
     case "blocked":
       return (
-        <NoticeBox tone="warning" title="安全闸门没有放行：这条语句没有执行">
+        <NoticeBox tone="warning" title={t("result.denied")}>
           {error}
-          <p className="mt-2 text-xs">以上是闸门给出的原因。请按它说的修改语句，或者换一种做法。</p>
+          <p className="mt-2 text-xs">{t("result.review")}</p>
         </NoticeBox>
       );
     case "unknown":
       return (
-        <NoticeBox tone="error" title="结果未知：没法确认这条语句有没有生效">
-          <p className="text-xs leading-5">
-            提交途中连接断开了。这条语句没有被自动重试。请先重新连接、核对数据，再决定要不要重跑。
-          </p>
+        <NoticeBox tone="error" title={t("result.uncertain")}>
+          <p className="text-xs leading-5">{t("result.verify")}</p>
           {error}
         </NoticeBox>
       );
@@ -302,9 +308,9 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
       return (
         <NoticeBox
           tone="info"
-          title={statement.write ? "已放弃：这条写语句没有执行" : "查询已取消"}
+          title={statement.write ? t("result.abandoned") : t("result.cancelQuery")}
         >
-          <p className="text-xs">后面的语句也不再执行。</p>
+          <p className="text-xs">{t("result.stopped")}</p>
         </NoticeBox>
       );
     default:
@@ -313,8 +319,8 @@ function Notice({ statement, run }: { statement: StatementRun; run: Run }) {
           tone="info"
           title={
             run.statements.some((item) => item.status === "blocked")
-              ? "脚本里有不让执行的语句：整段一句都没有执行"
-              : "前面的语句停了下来：这一句没有执行"
+              ? t("result.blockedScript")
+              : t("result.earlier")
           }
         >
           {null}
@@ -354,20 +360,17 @@ function NoticeBox({
 }
 
 function Summary({ run }: { run: Run }) {
+  const t = useTranslate();
   const count = (status: StatementRun["status"]): number =>
     run.statements.filter((statement) => statement.status === status).length;
   const elapsed = run.statements.reduce((sum, statement) => sum + (statement.elapsedMs ?? 0), 0);
-  const parts = [
-    `成功 ${count("done")}`,
-    count("blocked") > 0 && `被拦下 ${count("blocked")}`,
-    count("failed") > 0 && `失败 ${count("failed")}`,
-    count("unknown") > 0 && `结果未知 ${count("unknown")}`,
-    count("cancelled") > 0 && `放弃 ${count("cancelled")}`,
-    count("skipped") > 0 && `未执行 ${count("skipped")}`,
-  ].filter(Boolean);
+  const parts = (["done", "blocked", "failed", "unknown", "cancelled", "skipped"] as const)
+    .filter((status) => status === "done" || count(status) > 0)
+    .map((status) => `${t(`result.${status}`)} ${count(status)}`);
   return (
     <p className="shrink-0 border-t border-neutral-200 px-3 py-1 text-xs text-neutral-500 tabular-nums dark:border-neutral-800 dark:text-neutral-400">
-      共 {run.statements.length} 句 · {parts.join(" · ")} · 合计 {formatDuration(elapsed)}
+      {t("editor.count", { count: run.statements.length })} · {parts.join(" · ")} ·{" "}
+      {formatDuration(elapsed)}
     </p>
   );
 }

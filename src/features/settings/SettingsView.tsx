@@ -1,7 +1,7 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { UpdatePanel } from "./UpdatePanel";
 import {
   CircleHelp,
-  Languages,
   Monitor,
   Moon,
   Sun,
@@ -14,19 +14,15 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import appIcon from "../../../src-tauri/icons/128x128.png";
 import { Button } from "@/components/ui/Button";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/SegmentedControl";
-import { translate, type Locale, type MessageKey } from "@/lib/i18n";
+import type { SegmentedOption } from "@/components/ui/SegmentedControl";
+import { Select } from "@/components/ui/controls";
+import { localeCodes, locales, type Locale } from "@/lib/i18n";
 import type { ThemePreference } from "@/lib/theme";
 import { APP_VERSION } from "@/lib/version";
 import { useUiStore } from "@/stores/ui";
 import { SafetySettingsSection } from "./SafetySettingsSection";
 import { AiChannelsSection } from "./AiChannelsSection";
 import { StorageSection } from "./StorageSection";
-
-const LOCALE_OPTIONS: readonly SegmentedOption<Locale>[] = [
-  { value: "zh-CN", label: "简体中文", icon: Languages },
-  { value: "en-US", label: "English" },
-];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -83,7 +79,7 @@ export function SettingsView() {
   const setLocale = useUiStore((state) => state.setLocale);
   const setHelpOpen = useUiStore((state) => state.setHelpOpen);
   const info = useUiStore((state) => state.appInfo);
-  const t = (key: MessageKey) => translate(locale, key);
+  const t = useTranslate();
 
   const target = useUiStore((s) => s.settingsTarget);
   const groups = [
@@ -148,14 +144,18 @@ export function SettingsView() {
               </p>
             </div>
             <Row label={t("settings.language.label")} description={t("settings.language.desc")}>
-              <div data-locale-control>
-                <SegmentedControl
-                  ariaLabel={t("settings.language.label")}
-                  value={locale}
-                  options={LOCALE_OPTIONS}
-                  onChange={setLocale}
-                />
-              </div>
+              <Select
+                data-locale-control
+                aria-label={t("settings.language.label")}
+                value={locale}
+                onChange={(event) => setLocale(event.target.value as Locale)}
+              >
+                {localeCodes.map((code) => (
+                  <option key={code} value={code} lang={code}>
+                    {locales[code].label}
+                  </option>
+                ))}
+              </Select>
             </Row>
           </Section>
         </div>

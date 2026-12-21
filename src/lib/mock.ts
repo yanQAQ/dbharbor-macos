@@ -25,6 +25,7 @@ import { createSchemaMock } from "./mockSchema";
 import { createProviderMock } from "./mockProviders";
 import { DEFAULT_SAFETY_THRESHOLDS } from "@/features/settings/defaults";
 import { thresholdsProblem } from "@/features/settings/thresholds";
+import { currentTranslation as t } from "./useTranslate";
 import { APP_VERSION } from "./version";
 import type {
   CellKind,
@@ -71,14 +72,15 @@ import type {
 
 /** 与后端 MAX_PAGE_SIZE 保持一致。 */
 const MAX_PAGE_SIZE = 2000;
-const DEMO_PATH = "/Users/demo/Documents/示例数据库.db";
+
+const DEMO_PATH = "/Users/demo/Documents/demo.db";
 const MOCK_ENGINES: Readonly<Record<"sqlite" | ServerKind, string>> = {
-  sqlite: "SQLite（浏览器预览）",
-  mysql: "MySQL 8.0（浏览器预览）",
-  postgres: "PostgreSQL 16（浏览器预览）",
-  mssql: "SQL Server 2022（浏览器预览）",
-  redis: "Redis 7.2（浏览器预览）",
-  mongo: "MongoDB 7.0（浏览器预览）",
+  sqlite: "SQLite",
+  mysql: "MySQL 8.0",
+  postgres: "PostgreSQL 16",
+  mssql: "SQL Server 2022",
+  redis: "Redis 7.2",
+  mongo: "MongoDB 7.0",
 };
 
 type Dialect = "sqlite" | "mysql" | "postgres" | "mssql";
@@ -1844,7 +1846,7 @@ export function createMockApi(): IpcApi {
   };
   connections.push({
     id: newId(),
-    name: "示例数据库",
+    name: "SQLite · demo",
     kind: "sqlite",
     path: DEMO_PATH,
     color: "blue",
@@ -1854,7 +1856,7 @@ export function createMockApi(): IpcApi {
   });
   connections.push({
     id: newId(),
-    name: "订单库（PostgreSQL）",
+    name: "PostgreSQL · orders",
     kind: "postgres",
     host: "db.example.com",
     port: 5432,
@@ -1868,7 +1870,7 @@ export function createMockApi(): IpcApi {
   });
   connections.push({
     id: newId(),
-    name: "商城库（MySQL，经跳板机）",
+    name: "MySQL · shop",
     kind: "mysql",
     host: "mysql.internal",
     port: 3306,
@@ -1896,7 +1898,7 @@ export function createMockApi(): IpcApi {
   });
   connections.push({
     id: newId(),
-    name: "缓存库（Redis）",
+    name: "Redis · cache",
     kind: "redis",
     host: "127.0.0.1",
     port: 6379,
@@ -1910,7 +1912,7 @@ export function createMockApi(): IpcApi {
   });
   connections.push({
     id: newId(),
-    name: "文档库（MongoDB）",
+    name: "MongoDB · documents",
     kind: "mongo",
     host: "127.0.0.1",
     port: 27017,
@@ -1925,7 +1927,7 @@ export function createMockApi(): IpcApi {
   });
   connections.push({
     id: newId(),
-    name: "业务库（SQL Server）",
+    name: "SQL Server · dbharbor",
     kind: "mssql",
     host: "127.0.0.1",
     port: 1433,
@@ -3091,10 +3093,10 @@ export function createMockApi(): IpcApi {
     ...alterMock,
     getAppInfo: async () => ({
       name: "DBHarbor",
-      version: `${APP_VERSION}（浏览器预览）`,
+      version: APP_VERSION,
       os: "browser",
       arch: "web",
-      appDataDir: "浏览器预览模式：不读写本地数据",
+      appDataDir: "",
       uptimeSecs: Math.floor(performance.now() / 1000),
     }),
 
@@ -3542,7 +3544,7 @@ export function createMockApi(): IpcApi {
     },
     saveSafetyThresholds: async (next) => {
       await delay();
-      const problem = thresholdsProblem(next);
+      const problem = thresholdsProblem(next, t);
       if (problem) fail("validation", problem);
       thresholds = { ...next };
     },
@@ -3559,7 +3561,7 @@ export function createMockApi(): IpcApi {
         fail("not_found", `找不到连接「${id}」`);
       }
       if (over) {
-        const problem = thresholdsProblem(over);
+        const problem = thresholdsProblem(over, t);
         if (problem) fail("validation", problem);
         if (Object.keys(over).length > 0) {
           thresholdOverrides.set(id, { ...over });

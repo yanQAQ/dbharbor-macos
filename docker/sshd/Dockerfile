@@ -2,12 +2,12 @@
 # 只给集成测试用：固定账号 dbharbor，主机密钥在容器首次启动时生成。
 # SSH 密码不在镜像里写死：由 scripts/db-fixtures.sh 构建时传入（不传就构建失败），
 # 这样密码只在那份脚本里有一份。
-ARG APK_MIRROR=mirrors.ustc.edu.cn
+ARG APK_MIRROR=dl-cdn.alpinelinux.org
 FROM alpine:3.21
 # FROM 之前声明的 ARG 在 FROM 之后不可用，这里要重新声明一次
 ARG APK_MIRROR
 ARG SSH_PASSWORD
-# 国内网络下 dl-cdn 经常不通，默认换中科大镜像；CI 里传 --build-arg APK_MIRROR=dl-cdn.alpinelinux.org
+# 可通过 APK_MIRROR 指定镜像站点。
 RUN test -n "$SSH_PASSWORD" \
  && sed -i "s#dl-cdn.alpinelinux.org#${APK_MIRROR}#g" /etc/apk/repositories \
  && apk add --no-cache openssh-server \

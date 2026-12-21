@@ -2,8 +2,8 @@
   "name": "dbharbor",
   "private": true,
   "license": "MIT",
-  "version": "1.1.2",
-  "description": "DBHarbor — Mac 专业数据库管理工具，内置可配置 AI 助手与数据安全闸门",
+  "version": "1.2.0",
+  "description": "Open-source macOS database client with cross-database joins, guarded writes and optional AI",
   "type": "module",
   "packageManager": "pnpm@10.10.0",
   "engines": {
@@ -19,7 +19,8 @@
     "format:check": "prettier --check .",
     "mock:parity": "node scripts/check-mock-parity.mjs",
     "cache:check": "node scripts/check-session-cache.mjs",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm mock:parity && pnpm cache:check",
+    "i18n:check": "node scripts/check-i18n.mjs",
+    "check": "pnpm i18n:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm mock:parity && pnpm cache:check",
     "tauri": "tauri",
     "icon": "bash scripts/gen-icon.sh"
   },

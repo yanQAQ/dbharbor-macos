@@ -97,19 +97,6 @@ export function statementAt(parts: SqlPart[], cursor: number): number {
   return current;
 }
 
-/** 语句在一轮执行里的状态：标签文字与配色。 */
-export const STATUS_LABEL: Readonly<Record<string, string>> = {
-  pending: "等待执行",
-  running: "执行中",
-  awaiting: "等待确认",
-  done: "完成",
-  failed: "失败",
-  blocked: "被拦下",
-  unknown: "结果未知",
-  cancelled: "已放弃",
-  skipped: "未执行",
-};
-
 export const STATUS_TONE: Readonly<Record<string, string>> = {
   pending: "text-neutral-400 dark:text-neutral-600",
   running: "text-blue-600 dark:text-blue-400",
@@ -129,10 +116,10 @@ export const STATUS_TONE: Readonly<Record<string, string>> = {
 export const isPlan = (verb: string, columns: number): boolean =>
   verb.toUpperCase().startsWith("EXPLAIN") && columns === 1;
 
-/** `12.3 秒` / `456 ms` 这样的耗时。 */
+/** `12.3 s` / `456 ms` 这样的耗时。 */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} 秒`;
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 }
 
 /** 这些词后面要的是表名（语言包会补表），不是列名。 */

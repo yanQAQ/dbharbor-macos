@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Database, Keyboard, ShieldCheck } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import { cn } from "@/lib/cn";
-import { translate, type Locale, type MessageKey } from "@/lib/i18n";
+import { translate, type MessageKey } from "@/lib/i18n";
 import { APP_VERSION } from "@/lib/version";
 import { useUiStore } from "@/stores/ui";
 
@@ -88,21 +88,13 @@ const ENGINES: readonly EngineItem[] = [
   { name: "SQL Server", port: "1433", descKey: "help.engines.mssql" },
 ];
 
-function formatVersion(rawVersion: string | undefined, locale: Locale): string {
-  const ver = rawVersion ?? APP_VERSION;
-  if (locale === "en-US" && ver.endsWith("（浏览器预览）")) {
-    return `${ver.slice(0, -"（浏览器预览）".length)} (Browser Preview)`;
-  }
-  return ver;
-}
-
 export function HelpModal() {
   const locale = useUiStore((state) => state.locale);
   const info = useUiStore((state) => state.appInfo);
   const setHelpOpen = useUiStore((state) => state.setHelpOpen);
   const [tab, setTab] = useState<HelpTab>("shortcuts");
   const t = (key: MessageKey) => translate(locale, key);
-  const displayVersion = formatVersion(info?.version, locale);
+  const displayVersion = info?.version ?? APP_VERSION;
 
   const tabs: { id: HelpTab; label: string; icon: typeof Keyboard }[] = [
     { id: "shortcuts", label: t("help.tab.shortcuts"), icon: Keyboard },

@@ -1,11 +1,11 @@
 {
-  "version": "1.1.2",
-  "notes": "切换 SQL 连接时保留对象树、表格和 ER 图的位置。ER 图改为批量读取结构，并与对象树共享清单，减少重复查询。新增可选的本机结构预览，默认关闭，可在「设置 → 本地存储」管理。",
-  "pub_date": "2026-12-21T07:37:33.158Z",
+  "version": "1.2.0",
+  "notes": "Choose English, Simplified Chinese, Japanese, Spanish or French in Settings → Appearance & Language. Some tools and messages remain in Chinese.\n\n支持简体中文、英语、日语、西班牙语和法语。按 ⌘, 在「外观与语言」切换。部分工具和提示仍为中文。新增五语 README、英文指南和翻译检查。",
+  "pub_date": "2026-12-21T09:49:04.531Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTeG50U1dhYXY0T25PcC9LM2ZMZTQ4RmJ5OGRFb1EwZHpqelQ3N1g2Z0xOUG9XeG90ZDc2UzBoMS9nVjBZYTJmYSsrZDhyS3JQYmh5dE5UOFR1UVVWd3lxU3h5ZXFheFFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODM4NjUzCWZpbGU6REJIYXJib3JfMS4xLjJfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MS4xLjIKVFI0RHBIdnRJQkYyaW0xblB6NW5aMXpJc0JsUXc2VGsxa2lRM1FWMGoxRTBXQnJsVEFXTVZDSG1qanpqVlpOejhDZzJQTi9RQUZOU3lWa1ZpV0JCQ3c9PQo=",
-      "url": "https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.1.2/DBHarbor_1.1.2_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTeG50U1dhYXY0T3B0eCtMaEVPankwUUxPMjJmdXRjeFg1aHh0VVc0SG5wL3FzbmlpdXNXRHk5SHZITlJOUXpoMnJxM3YrcnRGclZRbXowS0FmTExONkxheVBiWXVSYlFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ2NTQ0CWZpbGU6REJIYXJib3JfMS4yLjBfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MS4yLjAKeVlsbnJGbTBncmYwRmtaYjVBMWd5a01hRkptaHpmeGhZUktvblgwUU9WaTM5MWk1U29HQjlOOEdmVWlvTzR1SEo2TmZSWW82Y3NncEMvcnRtemt2QWc9PQo=",
+      "url": "https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/DBHarbor_1.2.0_aarch64.app.tar.gz"
     }
   }
 }

@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { useState, type ReactNode } from "react";
 import { Eye, EyeOff, type HarborIcon } from "@/components/ui/icons";
 import type { SecretDraft } from "@/lib/secretDraft";
@@ -68,13 +69,10 @@ export function SecretField({
   onChange: (value: string) => void;
   onClear: (clear: boolean) => void;
 }) {
+  const t = useTranslate();
   const [shown, setShown] = useState(false);
   return (
-    <Field
-      label={label}
-      htmlFor={id}
-      hint={stored && !field.clear ? "留空表示不改动已保存的那一项。" : undefined}
-    >
+    <Field label={label} htmlFor={id} hint={stored && !field.clear ? t("secret.hint") : undefined}>
       <div className="relative">
         <input
           id={id}
@@ -82,15 +80,15 @@ export function SecretField({
           value={field.value}
           disabled={field.clear}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={field.clear ? "保存后清除" : stored ? "已保存（不显示）" : undefined}
+          placeholder={field.clear ? t("secret.pending") : stored ? t("secret.saved") : undefined}
           autoComplete="new-password"
           spellCheck={false}
           className="h-8 w-full rounded-md border border-neutral-300 bg-white px-2.5 pr-9 text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:border-brand focus:outline-none disabled:bg-neutral-100 disabled:text-neutral-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-600 dark:disabled:bg-neutral-900"
         />
         <button
           type="button"
-          aria-label={shown ? `隐藏${label}` : `显示${label}`}
-          title={shown ? "隐藏" : "显示"}
+          aria-label={t(shown ? "secret.hide" : "secret.show") + " · " + label}
+          title={shown ? t("secret.hide") : t("secret.show")}
           onClick={() => setShown((current) => !current)}
           className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
         >
@@ -110,7 +108,7 @@ export function SecretField({
             onChange={(event) => onClear(event.target.checked)}
             className="accent-brand"
           />
-          保存时清除已存的{label}
+          {t("secret.clear", { label })}
         </label>
       )}
     </Field>

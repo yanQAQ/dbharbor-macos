@@ -1,3 +1,4 @@
+import { currentTranslation } from "@/lib/useTranslate";
 import { cancelJob } from "./jobs";
 import { create } from "zustand";
 import { errorMessage } from "@/lib/error";
@@ -125,7 +126,7 @@ const newTabId = (): string => {
 };
 
 let tabSeq = 1;
-const defaultTitle = (): string => `查询 ${tabSeq++}`;
+const defaultTitle = (): string => `${currentTranslation("editor.query")} ${tabSeq++}`;
 
 const without = <T>(record: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));

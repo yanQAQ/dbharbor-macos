@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <title>在线体验 · DBHarbor</title>
+    <title>DBHarbor · Demo</title>
     <link rel="icon" href="../assets/icon.png" />
     <style>
       * {
@@ -84,11 +84,35 @@
   <body>
     <header>
       <a href="../">← <img src="../assets/icon.png" width="26" height="26" alt="" />DBHarbor</a
-      ><small>仅用模拟数据 · 请勿输入真实密码或密钥 · 刷新可重置示例</small>
+      ><small>Mock data only · Never enter real passwords or keys · Reload to reset</small>
     </header>
-    <p>这是桌面界面，可左右滑动浏览。建议在电脑上体验。</p>
+    <p>Desktop layout. Swipe sideways to explore or try it on a computer.</p>
     <main>
-      <iframe title="DBHarbor 模拟工作台" src="./app/"></iframe>
+      <iframe title="DBHarbor demo" src="./app/"></iframe>
     </main>
+    <script type="module">
+      import messages from "./messages.js";
+
+      const frame = document.querySelector("iframe");
+      const observer = new MutationObserver(sync);
+      function sync() {
+        const lang = frame.contentDocument?.documentElement?.lang;
+        if (!messages[lang]) return;
+        const { warning, mobile, title } = messages[lang];
+        document.documentElement.lang = lang;
+        document.querySelector("small").textContent = warning;
+        document.querySelector("p").textContent = mobile;
+        frame.title = title;
+        document.title = "DBHarbor · " + title;
+      }
+      function watchLanguage() {
+        observer.disconnect();
+        const root = frame.contentDocument?.documentElement;
+        if (root) observer.observe(root, { attributeFilter: ["lang"] });
+        sync();
+      }
+      frame.addEventListener("load", watchLanguage);
+      watchLanguage();
+    </script>
   </body>
 </html>

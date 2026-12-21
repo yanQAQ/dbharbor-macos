@@ -178,7 +178,7 @@
   gap: 10px;
   padding: 0 9px 0 14px;
   height: 36px;
-  width: min(45%, 404px);
+  width: min(52%, 404px);
   min-width: 0;
   background: var(--veil);
   border-radius: 13px;
@@ -384,13 +384,13 @@
   .rail-link {
     gap: 8px;
   }
+  .rail-link kbd {
+    display: none;
+  }
 }
 @media (max-width: 760px) {
   .harbor[data-compact="false"] {
     --rail: 164px;
-  }
-  .rail-link kbd {
-    display: none;
   }
   .command-trigger {
     width: auto;

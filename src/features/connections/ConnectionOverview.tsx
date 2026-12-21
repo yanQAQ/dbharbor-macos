@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { ChevronRight, Network, Search, SquareTerminal } from "@/components/ui/icons";
 import { Button } from "@/components/ui/Button";
 import { useConnection } from "@/stores/connections";
@@ -10,6 +11,7 @@ import { connectionSummary } from "./summary";
 
 /** 会话概览只使用对象树已读到的元数据，点开对象后才会读取详细信息。 */
 export function ConnectionOverview({ tab }: { tab: WorkspaceTab }) {
+  const t = useTranslate();
   const id = tab.connectionId;
   const connection = useConnection(id);
   const objects = useWorkspaceStore((s) => s.objects[id]);
@@ -46,19 +48,19 @@ export function ConnectionOverview({ tab }: { tab: WorkspaceTab }) {
         <div className="my-6 flex flex-wrap gap-2">
           <Button variant="primary" onClick={newQuery}>
             <SquareTerminal size={15} />
-            新建 SQL 查询
+            {t("overview.new")}
           </Button>
           <Button onClick={() => setPane(id, "er")}>
             <Network size={15} />
-            查看 ER 图
+            {t("overview.er")}
           </Button>
           <Button onClick={() => setPickerOpen(true)}>
             <Search size={15} />
-            快速打开 <kbd className="opacity-60">⌘K</kbd>
+            {t("quick.title")} <kbd className="opacity-60">⌘K</kbd>
           </Button>
         </div>
         <div className="mb-3 flex items-center gap-2 font-semibold">
-          表与视图{" "}
+          {t("quick.tables")}{" "}
           <span className="font-mono text-xs text-neutral-500">{objects && tables.length}</span>
         </div>
         {tables.length > 0 ? (
@@ -74,7 +76,7 @@ export function ConnectionOverview({ tab }: { tab: WorkspaceTab }) {
                   <Icon size={16} className="text-neutral-500" />
                   <span className="truncate font-mono">{objectDisplayName(obj)}</span>
                   <span className="ml-auto shrink-0 text-xs text-neutral-500 dark:text-neutral-400">
-                    {obj.kind === "table" ? "表" : "视图"}
+                    {obj.kind === "table" ? t("tree.table") : t("tree.view")}
                   </span>
                   <ChevronRight size={14} className="text-neutral-400" />
                 </button>
@@ -83,18 +85,16 @@ export function ConnectionOverview({ tab }: { tab: WorkspaceTab }) {
           </div>
         ) : (
           <p className="text-[13px] text-neutral-500">
-            {objects ? "此连接下没有表或视图。" : "对象列表见左侧。"}
+            {objects ? t("overview.empty") : t("overview.left")}
           </p>
         )}
         {tables.length > 8 && (
           <button className="link-action mt-3" onClick={() => setPickerOpen(true)}>
-            搜索全部对象 <ChevronRight size={14} />
+            {t("overview.search")} <ChevronRight size={14} />
           </button>
         )}
         <p className="mt-5 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-          {tab.readOnly
-            ? "此连接为只读，可以浏览结构和数据。"
-            : "打开表后切换到「数据」，双击单元格编辑。修改会先暂存，确认后才会写入。"}
+          {tab.readOnly ? t("overview.readonly") : t("overview.edit")}
         </p>
       </div>
     </section>

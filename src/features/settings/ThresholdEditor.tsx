@@ -1,3 +1,4 @@
+import { useTranslate } from "@/lib/useTranslate";
 import { Input } from "@/components/ui/controls";
 import type { SafetyThresholds } from "@/lib/types";
 import {
@@ -10,7 +11,7 @@ import {
 
 /**
  * 安全阈值的输入区。设置页用它编辑全局阈值；连接表单用它编辑连接级的覆盖
- * （`inherited` 给出全局值时，每一项旁边显示"沿用全局"或"已覆盖"）。
+ * （`inherited` 给出全局值时，每一项旁边显示“沿用全局”或“已覆盖”）。
  */
 export function ThresholdEditor({
   draft,
@@ -48,22 +49,23 @@ function ThresholdRow({
   inherited: number | undefined;
   onChange: (key: ThresholdKey, text: string) => void;
 }) {
+  const t = useTranslate();
   const value = Number(text.trim());
-  const problem = text.trim() === "" ? null : thresholdProblem(field, value);
+  const problem = text.trim() === "" ? null : thresholdProblem(field, value, t);
   const overridden = inherited !== undefined && text.trim() !== "" && value !== inherited;
   return (
     <label className="flex items-start justify-between gap-6 px-4 py-3">
       <span className="min-w-0">
         <span className="block text-[13px] font-medium">
-          {field.label}
+          {t(`limit.${field.key}`)}
           {inherited !== undefined && (
             <span className="ml-2 rounded bg-neutral-100 px-1.5 text-[10px] leading-4 font-normal text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
-              {overridden ? "已覆盖" : "沿用全局"}
+              {overridden ? t("safety.override") : t("safety.inherit")}
             </span>
           )}
         </span>
         <span className="block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-          {field.hint}（{field.min}–{field.max} {field.unit}）
+          {t(`limit.${field.key}.hint`)} ({field.min}–{field.max} {t(field.unit)})
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
@@ -74,12 +76,12 @@ function ThresholdRow({
           max={field.max}
           step={1}
           value={text}
-          aria-label={field.label}
+          aria-label={t(`limit.${field.key}`)}
           aria-invalid={problem !== null}
           onChange={(event) => onChange(field.key, event.target.value)}
           className="w-28 text-right font-mono text-xs tabular-nums"
         />
-        <span className="w-6 text-xs text-neutral-500 dark:text-neutral-400">{field.unit}</span>
+        <span className="w-10 text-xs text-neutral-500 dark:text-neutral-400">{t(field.unit)}</span>
       </span>
     </label>
   );

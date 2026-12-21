@@ -398,7 +398,13 @@ case "${1:-}" in
     if ! running "$MYSQL_CONTAINER" || ! running "$POSTGRES_CONTAINER" || ! running "$REDIS_CONTAINER" || ! running "$MONGO_CONTAINER" || ! running "$MSSQL_CONTAINER" || ! running "$SSHD_JUMP" || ! running "$SSHD_INNER"; then up; fi
     load_env
     shift
-    if [ "$#" -eq 0 ]; then (cd "$ROOT/src-tauri" && cargo test); else "$@"; fi
+    # PostgreSQL 全库快照评估会枚举其他用例的 schema。并行清理会让枚举出的表在读取前消失。
+    # 只对默认的共享夹具测试串行执行，显式命令和普通 cargo test 保持原样。
+    if [ "$#" -eq 0 ]; then
+      (cd "$ROOT/src-tauri" && RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo test)
+    else
+      "$@"
+    fi
     ;;
   down) down ;;
   env)

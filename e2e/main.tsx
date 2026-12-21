@@ -14,6 +14,8 @@ import { EditorView } from "@codemirror/view";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@/app/AppShell";
+import { Markdown } from "@/features/ai/Markdown";
+import { APP_VERSION } from "@/lib/version";
 import { ensureConnected } from "@/features/editor/run";
 import { isWrite } from "@/features/editor/shared";
 import { emptyProviderSettings } from "@/features/settings/providers";
@@ -7142,7 +7144,38 @@ async function cleanup(): Promise<void> {
   pendingProviders.length = 0;
 }
 
+async function checkDarkChatHeader(): Promise<void> {
+  // 在独立的深色容器里渲染真实回复，不改变用户主题，也不访问模型。
+  const probe = document.createElement("div");
+  probe.className = "dark";
+  probe.hidden = true;
+  document.body.append(probe);
+  const root = createRoot(probe);
+  try {
+    root.render(
+      <Markdown text={"| 库 | 主要内容 |\n| --- | --- |\n| demo | 示例 |"} connectionId={null} />,
+    );
+    const th = await waitFor("AI 回复中的 Markdown 表头", () => probe.querySelector("th"));
+    const { color, backgroundColor } = getComputedStyle(th);
+    const brightness = (value: string) => {
+      const rgb = value.match(/\d+/g)?.slice(0, 3).map(Number);
+      return rgb?.length === 3 ? rgb.reduce((sum, channel) => sum + channel, 0) / 3 : NaN;
+    };
+    check(
+      "AI 助手：深色表头使用浅色文字和深色背景",
+      brightness(color) > 180 &&
+        brightness(backgroundColor) < 90 &&
+        !backgroundColor.startsWith("rgba("),
+      `${color} on ${backgroundColor}`,
+    );
+  } finally {
+    root.unmount();
+    probe.remove();
+  }
+}
+
 async function runP9PolishScenario(): Promise<void> {
+  await checkDarkChatHeader();
   let prevRawLocale: string | null = null;
   try {
     prevRawLocale = window.localStorage.getItem("dbharbor:locale");
@@ -7196,14 +7229,14 @@ async function runP9PolishScenario(): Promise<void> {
     );
     modal.querySelector<HTMLButtonElement>('[data-help-tab="engines"]')?.click();
     await waitFor("P9 帮助数据源与版本标签", () =>
-      modal.textContent?.includes("DBHarbor v1.1.0") ? true : null,
+      modal.textContent?.includes(`DBHarbor v${APP_VERSION}`) ? true : null,
     );
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await waitFor("P9 帮助面板 Esc 关闭", () =>
       document.querySelector("[data-help-modal]") ? null : true,
     );
     check(
-      "P9：内置帮助与快捷键面板（输入框抑制 / ? 打开 / 阻塞 ⌘ / 三标签 / v1.1.0 / Esc 关闭）",
+      `P9：内置帮助与快捷键面板（输入框抑制 / ? 打开 / 阻塞 ⌘ / 三标签 / v${APP_VERSION} / Esc 关闭）`,
       suppressedInInput && hasTitle && blockedCmdWhileOpen,
       `inInput=${suppressedInInput}, title=${hasTitle}, blockedCmd=${blockedCmdWhileOpen}`,
     );

@@ -55,6 +55,15 @@ fn budget_for(statement_timeout: Duration) -> Duration {
     CLIENT_TIMEOUT_SLACK.saturating_add(statement_timeout)
 }
 
+/// MySQL 5.6 没有 max_execution_time。只在设置语句超时遇到未知变量时
+/// 退回客户端超时；权限、参数和连接错误仍须上报。
+async fn try_set_statement_timeout(conn: &mut Conn, sql: String) -> Result<bool, mysql::Error> {
+    match conn.query_drop(sql).await {
+        Err(mysql::Error::Server(err)) if err.code == 1193 => Ok(false),
+        result => result.map(|_| true),
+    }
+}
+
 /// 一次操作失败后要不要换个连接重来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Retry {
@@ -366,7 +375,8 @@ impl MysqlDriver {
         // 服务器端的单条语句超时（客户端这层另有兜底）。MySQL 按毫秒、只管 SELECT，而且只对走常规
         // 执行路径的语句生效——`SELECT SLEEP()`、`BENCHMARK()` 这类不会被它打断；MariaDB 按秒，
         // 执行中任何语句都会被打断。
-        conn.query_drop(Self::statement_timeout_sql(mariadb, self.statement_timeout))
+        let timeout_sql = Self::statement_timeout_sql(mariadb, self.statement_timeout);
+        try_set_statement_timeout(&mut conn, timeout_sql)
             .await
             .map_err(init)?;
         // 锁超时：行锁看 innodb_lock_wait_timeout，元数据锁（改表时）看 lock_wait_timeout。

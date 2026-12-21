@@ -80,6 +80,15 @@ where
         .map_err(|err| classify(err, "读取结构"))
 }
 
+/// 兼容库可能把 DATA_TYPE 返回为数字或 NULL，此时从完整的列类型取基础类型名。
+fn base_type<'a>(data_type: &'a str, column_type: &'a str) -> &'a str {
+    if data_type.bytes().all(|b| b.is_ascii_digit()) {
+        column_type.split(['(', ' ']).next().unwrap_or_default()
+    } else {
+        data_type
+    }
+}
+
 /// 这一列在 SELECT / ORDER BY / 筛选里的表达式，以及单元格的类型。
 ///
 /// 取值一律让服务器转成文本：普通类型 `CAST(col AS CHAR)`，二进制 `HEX(col)`，空间数据 `ST_AsText(col)`，
@@ -90,7 +99,7 @@ fn column_exprs(column: &RawColumn) -> (CellKind, String, String, Option<String>
     let cast = format!("CAST({ident} AS CHAR)");
     let unsigned = column.column_type.to_ascii_lowercase().contains("unsigned");
     // MariaDB 里 JSON 只是带 json_valid 检查的 LONGTEXT，DATA_TYPE 给的就是 longtext：按文本处理，与服务器自己的说法一致
-    let data_type = column.data_type.to_ascii_lowercase();
+    let data_type = base_type(&column.data_type, &column.column_type).to_ascii_lowercase();
     let (kind, select, order, text): (CellKind, String, String, Option<String>) = match data_type
         .as_str()
     {
@@ -136,7 +145,6 @@ struct RawColumn {
     data_type: String,
     column_type: String,
     extra: String,
-    generation: Option<String>,
     comment: String,
     /// 列自己的排序规则；非文本的列是 `None`。
     collation: Option<String>,
@@ -148,19 +156,19 @@ struct RawIndex {
     columns: Vec<String>,
 }
 
+// MySQL 5.6 和 AnalyticDB 的 COLUMNS 没有 GENERATION_EXPRESSION。
+// 网格只关心列是否由服务器生成，直接读 EXTRA 即可。
 const COLUMN_SQL: &str =
     "SELECT COLUMN_NAME, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, \
-         EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT, COLLATION_NAME \
+         EXTRA, COLUMN_COMMENT, COLLATION_NAME \
      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
      ORDER BY ORDINAL_POSITION";
 
-const INDEX_SQL: &str =
-    "SELECT INDEX_NAME, CAST(NON_UNIQUE AS CHAR), CAST(SEQ_IN_INDEX AS CHAR), COLUMN_NAME \
+const INDEX_SQL: &str = "SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME \
      FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
      ORDER BY INDEX_NAME, SEQ_IN_INDEX";
 
-const FOREIGN_KEY_SQL: &str =
-    "SELECT COLUMN_NAME, CAST(ORDINAL_POSITION AS CHAR), REFERENCED_TABLE_SCHEMA, \
+const FOREIGN_KEY_SQL: &str = "SELECT COLUMN_NAME, REFERENCED_TABLE_SCHEMA, \
          REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME \
      FROM information_schema.KEY_COLUMN_USAGE \
      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL \
@@ -366,13 +374,13 @@ pub(crate) async fn table_columns(
                 name: text_column(row, 0)?.unwrap_or_default(),
                 // MariaDB 把"默认值是 NULL"写成字符串 NULL；MySQL 给的是真正的 NULL
                 default_value: text_column(row, 1)?.filter(|default| default != "NULL"),
-                nullable: text_column(row, 2)?.as_deref() == Some("YES"),
+                // AnalyticDB 也可能用 1 / 0 表示可空性。
+                nullable: matches!(text_column(row, 2)?.as_deref(), Some("YES" | "1")),
                 data_type: text_column(row, 3)?.unwrap_or_default(),
                 column_type: text_column(row, 4)?.unwrap_or_default(),
                 extra: text_column(row, 5)?.unwrap_or_default(),
-                generation: text_column(row, 6)?,
-                comment: text_column(row, 7)?.unwrap_or_default(),
-                collation: text_column(row, 8)?,
+                comment: text_column(row, 6)?.unwrap_or_default(),
+                collation: text_column(row, 7)?,
             })
         })
         .collect::<Result<_, OpError>>()?;
@@ -417,12 +425,12 @@ pub(crate) async fn table_columns(
         .await?
         .iter()
         .map(|row| {
-            let referenced_schema = text_column(row, 2)?.unwrap_or_default();
-            let referenced_table = text_column(row, 3)?.unwrap_or_default();
+            let referenced_schema = text_column(row, 1)?.unwrap_or_default();
+            let referenced_table = text_column(row, 2)?.unwrap_or_default();
             Ok(ForeignKey {
                 column: text_column(row, 0)?.unwrap_or_default(),
                 references_table: format!("{referenced_schema}.{referenced_table}"),
-                references_column: text_column(row, 4)?,
+                references_column: text_column(row, 3)?,
             })
         })
         .collect::<Result<_, OpError>>()?;
@@ -441,7 +449,7 @@ pub(crate) async fn table_columns(
                     primary_key: false,
                     primary_key_position: 0,
                     default_value: column.default_value.clone(),
-                    generated: is_generated(&column.generation),
+                    generated: is_generated(&column.extra),
                     extras: column_extras(column, table_collation.as_deref()),
                 };
                 if let Some(position) = primary_key.iter().position(|key| *key == column.name) {
@@ -528,11 +536,11 @@ fn column_extras(column: &RawColumn, table_collation: Option<&str>) -> Option<Co
     })
 }
 
-/// 生成列的标记：MySQL 给表达式，MariaDB 不用时给 NULL。
-fn is_generated(generation: &Option<String>) -> bool {
-    generation
-        .as_deref()
-        .is_some_and(|expression| !expression.is_empty() && expression != "NULL")
+/// VIRTUAL GENERATED 和 STORED GENERATED 是生成列；DEFAULT_GENERATED 只描述默认值。
+fn is_generated(extra: &str) -> bool {
+    extra
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .any(|word| word.eq_ignore_ascii_case("GENERATED"))
 }
 
 pub(crate) async fn load_structure(
@@ -604,6 +612,59 @@ pub(crate) async fn object_ddl(conn: &mut Conn, object: &DbObject) -> Result<Str
             Ok(format!(
                 "-- 索引 {index} 的定义在它所属表的建表语句里。\n{ddl}"
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_query_works_without_generation_expression() {
+        // 用内存表模拟 MySQL 5.6 / AnalyticDB 的列清单，执行驱动实际使用的查询。
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "ATTACH ':memory:' AS information_schema;
+             CREATE TABLE information_schema.COLUMNS (
+                 TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_DEFAULT,
+                 IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, EXTRA, COLUMN_COMMENT, COLLATION_NAME
+             );
+             INSERT INTO information_schema.COLUMNS VALUES
+                 ('shop', 'items', 1, 'title', NULL, 1, 'varchar', 'varchar(32)', '', '名称', 'utf8_bin');",
+        )
+        .unwrap();
+        let row: (String, String, String) = db
+            .query_row(COLUMN_SQL, ["shop", "items"], |row| {
+                Ok((row.get(0)?, row.get(6)?, row.get(7)?))
+            })
+            .unwrap();
+        assert_eq!(row, ("title".into(), "名称".into(), "utf8_bin".into()));
+    }
+
+    #[test]
+    fn numeric_or_missing_type_codes_use_the_column_declaration() {
+        assert_eq!(base_type("8", "bigint unsigned"), "bigint");
+        assert_eq!(base_type("", "decimal(12,4)"), "decimal");
+        assert_eq!(base_type("longtext", "json"), "longtext");
+    }
+
+    #[test]
+    fn generated_columns_are_distinct_from_generated_defaults() {
+        for extra in [
+            "VIRTUAL GENERATED",
+            "stored generated",
+            "STORED GENERATED, INVISIBLE",
+        ] {
+            assert!(is_generated(extra), "{extra}");
+        }
+        for extra in [
+            "",
+            "auto_increment",
+            "DEFAULT_GENERATED",
+            "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+        ] {
+            assert!(!is_generated(extra), "{extra}");
         }
     }
 }

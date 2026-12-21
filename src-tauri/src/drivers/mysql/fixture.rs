@@ -271,6 +271,13 @@ async fn connects_lists_objects_and_reads_structures() {
         assert_eq!(columns, ["id", "name", "email", "score", "city_id"]);
         assert_eq!(info.key_columns, Some(vec!["id".to_string()]));
         assert!(info.editable && info.autoincrement);
+        // 整表读取也会临时调整语句超时；缺少该变量的 MySQL 5.6 一样要能读。
+        let image = driver
+            .image_table(&format!("{db}.{p}_users"))
+            .await
+            .unwrap();
+        let count = driver.snapshot_rows(&image, &mut |_| Ok(())).await.unwrap();
+        assert_eq!(count, 2);
         assert!(info.columns[0].primary_key && info.columns[0].primary_key_position == 1);
         // MySQL 8 不再显示整数的位宽（`int`），MariaDB 仍然显示（`int(11)`）
         assert!(
@@ -2154,6 +2161,7 @@ async fn column_extras_say_what_else_a_column_carries() {
         assert!(column("silent").0.on_update && column("silent").1.is_none());
         // `CURRENT_TIMESTAMP` 的默认值：MySQL 8 把它记成 DEFAULT_GENERATED，MariaDB 不记；默认值本身两家都读得到
         let stamp = column("stamp");
+        assert!(!stamp.2, "带默认时间戳的普通列不应被标成生成列");
         assert_eq!(stamp.0.default_generated, fixture.label != "MariaDB");
         assert!(
             stamp.1.as_deref().is_some_and(|default| default

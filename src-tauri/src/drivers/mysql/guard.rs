@@ -392,9 +392,10 @@ pub(crate) async fn stream(
         .split_whitespace()
         .next()
         .unwrap_or("max_execution_time");
-    conn.query_drop(format!("SET SESSION {timeout_variable} = 0"))
-        .await
-        .map_err(failed)?;
+    let changed_timeout =
+        super::try_set_statement_timeout(conn, format!("SET SESSION {timeout_variable} = 0"))
+            .await
+            .map_err(failed)?;
     conn.query_drop("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         .await
         .map_err(failed)?;
@@ -402,7 +403,9 @@ pub(crate) async fn stream(
     match outcome {
         Ok(total) => {
             conn.query_drop("COMMIT").await.map_err(failed)?;
-            conn.query_drop(timeout_setting).await.map_err(failed)?;
+            if changed_timeout {
+                conn.query_drop(timeout_setting).await.map_err(failed)?;
+            }
             Ok(total)
         }
         Err(op) if op.connection_lost => {
@@ -411,7 +414,9 @@ pub(crate) async fn stream(
         }
         Err(op) => {
             let _ = conn.query_drop("ROLLBACK").await;
-            let _ = conn.query_drop(timeout_setting).await;
+            if changed_timeout {
+                let _ = conn.query_drop(timeout_setting).await;
+            }
             Err(op)
         }
     }

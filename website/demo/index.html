@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>在线体验 · DBHarbor</title>
+    <link rel="icon" href="../assets/icon.png" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        font:
+          14px/1.5 -apple-system,
+          "PingFang SC",
+          sans-serif;
+        background: #10141c;
+        color: #cfd5de;
+        height: 100vh;
+        height: 100dvh;
+      }
+      header,
+      a {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        justify-content: space-between;
+        padding: 10px 3vw;
+        border-bottom: 1px solid #ffffff25;
+        background: #0c0f14;
+      }
+      a {
+        color: white;
+        text-decoration: none;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      a:hover {
+        color: #ff9766;
+      }
+      small {
+        font-size: 13px;
+        text-align: right;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+      }
+      iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        min-width: 990px;
+        min-height: 650px;
+      }
+      p {
+        display: none;
+      }
+      @media (max-width: 990px) {
+        p {
+          display: block;
+          margin: 0;
+          padding: 7px 3vw;
+          color: #fdb997;
+          font-size: 12px;
+        }
+        small {
+          font-size: 11px;
+        }
+        a {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="../">← <img src="../assets/icon.png" width="26" height="26" alt="" />DBHarbor</a
+      ><small>仅用模拟数据 · 请勿输入真实密码或密钥 · 刷新可重置示例</small>
+    </header>
+    <p>这是桌面界面，可左右滑动浏览。建议在电脑上体验。</p>
+    <main>
+      <iframe title="DBHarbor 模拟工作台" src="./app/"></iframe>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,63 @@
+import { copyFile, cp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build, createServer } from "vite";
+
+process.env.NODE_ENV = "production";
+const destination = "dist/website";
+await rm(destination, { recursive: true, force: true });
+await mkdir(destination, { recursive: true });
+const { version } = JSON.parse(await readFile("package.json", "utf8"));
+const server = await createServer({
+  server: { middlewareMode: true, hmr: false, watch: null },
+  appType: "custom",
+});
+try {
+  const { EngineMark } = await server.ssrLoadModule("/src/features/connections/EngineMark.tsx");
+  const engines = [
+    ["postgres", "PostgreSQL"],
+    ["mysql", "MySQL"],
+    ["sqlite", "SQLite"],
+    ["redis", "Redis"],
+    ["mongo", "MongoDB"],
+    ["mssql", "SQL Server"],
+  ];
+  const icons = engines
+    .map(
+      ([kind, name]) =>
+        '<li class="' +
+        kind +
+        '">' +
+        renderToStaticMarkup(createElement(EngineMark, { kind })) +
+        name +
+        "</li>",
+    )
+    .join("");
+  const template = await readFile("website/index.html", "utf8");
+  await writeFile(
+    destination + "/index.html",
+    template.replace("<!-- engines -->", icons).replaceAll("{{version}}", version),
+  );
+} finally {
+  await server.close();
+}
+for (const file of ["site.css", "site.js", "assets", "demo"])
+  await cp("website/" + file, destination + "/" + file, { recursive: true });
+for (const [src, name] of [
+  ["src/assets/core.webp", "core.webp"],
+  ["src/assets/fonts/HarborDisplay.woff2", "display.woff2"],
+  ["src-tauri/icons/128x128.png", "icon.png"],
+]) {
+  await copyFile(src, destination + "/assets/" + name);
+}
+await build({ base: "./", build: { outDir: destination + "/demo/app", sourcemap: false } });
+
+// 演示使用前端模拟数据，浏览器不需要访问模型服务或数据库。
+const demoPath = destination + "/demo/app/index.html";
+const demo = await readFile(demoPath, "utf8");
+const policy =
+  "default-src 'self'; connect-src 'none'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'";
+await writeFile(
+  demoPath,
+  demo.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`),
+);

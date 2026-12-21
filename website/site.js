@@ -1,0 +1,46 @@
+/* global document, window */
+const menu = document.querySelector("#menu");
+const nav = document.querySelector("#nav");
+function openNav(open) {
+  menu.setAttribute("aria-expanded", String(open));
+  nav.classList.toggle("open", open);
+}
+menu.addEventListener("click", () => openNav(!nav.classList.contains("open")));
+document.addEventListener("click", (e) => {
+  if (!menu.contains(e.target)) openNav(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && nav.classList.contains("open")) {
+    openNav(false);
+    menu.focus();
+  }
+});
+const shot = document.querySelector("#shot");
+const steps = [...document.querySelectorAll("[data-screen]")];
+function show(button) {
+  for (const step of steps) step.setAttribute("aria-pressed", String(step === button));
+  shot.src = "assets/" + button.dataset.screen + ".png";
+  shot.alt = button.querySelector("b").lastChild.textContent.trim();
+  document.querySelector("#caption").textContent = button.lastElementChild.textContent;
+}
+for (const step of steps) step.addEventListener("click", () => show(step));
+show(steps[0]);
+const viewer = document.querySelector("dialog");
+document.querySelector(".screen").addEventListener("click", () => {
+  const photo = viewer.querySelector("img");
+  photo.src = shot.src;
+  photo.alt = shot.alt;
+  viewer.showModal();
+  viewer.scrollLeft = 0;
+});
+viewer.addEventListener("click", (event) => {
+  if (event.target.tagName !== "IMG") viewer.close();
+});
+function revealInstall() {
+  if (window.location.hash === "#install") document.getElementById("install").open = true;
+}
+window.addEventListener("hashchange", revealInstall);
+document.querySelector('a[href="#install"]').addEventListener("click", () => {
+  document.getElementById("install").open = true;
+});
+revealInstall();

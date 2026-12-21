@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#090b0f" />
+    <title>DBHarbor · 开源的 Mac 数据库客户端</title>
+    <meta
+      name="description"
+      content="在 Mac 上管理 PostgreSQL、MySQL、SQLite、Redis、MongoDB 和 SQL Server。支持跨库联合查询、写入确认、变更恢复及可选 AI 助手。免费，MIT 开源。"
+    />
+    <meta property="og:title" content="DBHarbor · 为 Mac 打造的数据库工作台" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://yanqaq.github.io/dbharbor-macos/" />
+    <meta property="og:image" content="https://yanqaq.github.io/dbharbor-macos/assets/share.png" />
+    <meta
+      property="og:description"
+      content="用 SQL 跨库查数据，写入前核对影响范围，随时查看变更记录。免费，MIT 开源。"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://yanqaq.github.io/dbharbor-macos/" />
+    <link rel="icon" href="assets/icon.png" />
+    <link rel="preload" as="font" href="assets/display.woff2" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="site.css" />
+    <script src="site.js" defer></script>
+  </head>
+  <body>
+    <svg width="0" height="0" class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></symbol>
+      <symbol id="go" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.1.79-.25.79-.56v-2.16c-3.23.69-3.91-1.37-3.91-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.41-1.26.73-1.55-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.3 1.19-3.12-.12-.29-.52-1.48.11-3.08 0 0 .98-.31 3.19 1.19a11.2 11.2 0 0 1 5.82 0c2.21-1.5 3.18-1.19 3.18-1.19.64 1.6.24 2.79.12 3.08.74.82 1.18 1.85 1.18 3.12 0 4.46-2.71 5.44-5.3 5.73.42.36.79 1.07.79 2.15v3.18c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"
+        />
+      </symbol>
+      <symbol id="mac" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M17 .5c.09 1.43-.58 2.89-1.44 3.94-.93 1.08-2.4 1.9-3.77 1.79-.17-1.43.54-2.93 1.39-3.86C14.1 1.28 15.73.55 17 .5Zm3.98 7.72c-3.93 2.38-3.22 7.69.58 9.24-.57 1.47-1 2.13-1.94 3.48-1.15 1.64-2.28 2.73-4.09 2.14-1.84-.62-2.98-1.18-5.02-.35-2.13.85-3 .76-4.57-1.31C1.57 15.6 1.17 8.93 6.46 6.92c2.13-.82 3.81.01 5.26.53 1.58.58 3.04-.94 5.19-.94 1.65 0 3.02.61 4.07 1.71Z"
+        />
+      </symbol>
+      <symbol id="run" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9.4" />
+        <path fill="currentColor" stroke="none" d="m10 7.7 6.5 4.3-6.5 4.3Z" />
+      </symbol>
+      <symbol id="zoom" viewBox="0 0 24 24">
+        <path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    </svg>
+    <header id="top">
+      <div class="wrap bar">
+        <a class="logo" href="#top" aria-label="DBHarbor 首页"
+          ><img src="assets/icon.png" width="42" height="42" alt="" />DBHarbor</a
+        >
+        <nav aria-label="导航" id="nav">
+          <a href="#features">功能预览</a><a href="./demo/">在线体验</a><a href="#faq">常见问题</a
+          ><a href="https://github.com/yanQAQ/dbharbor-macos/blob/main/docs/USER_MANUAL.md"
+            >使用手册 <svg><use href="#out" /></svg
+          ></a>
+        </nav>
+        <div class="right">
+          <a class="git" href="https://github.com/yanQAQ/dbharbor-macos"
+            ><svg><use href="#github" /></svg>GitHub <svg><use href="#out" /></svg
+          ></a>
+          <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="导航菜单">
+            <svg viewBox="0 0 24 24"><path d="M3 8h18M3 16h18" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="wrap stage">
+          <div class="copy">
+            <a
+              class="release"
+              href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v{{version}}"
+              ><b>v{{version}}</b> 新增跨库联合查询 <svg><use href="#go" /></svg
+            ></a>
+            <h1>为 Mac 打造的<br />数据库工作台<span>_</span></h1>
+            <p>
+              在一个窗口管理六类数据源，跨库查数据。<br />用自己的 AI 模型写 SQL，改动前先核对。
+            </p>
+            <div class="buttons">
+              <a
+                class="button primary"
+                href="https://github.com/yanQAQ/dbharbor-macos/releases/download/v{{version}}/DBHarbor_{{version}}_aarch64.dmg"
+                ><svg><use href="#mac" /></svg>下载 Mac 版</a
+              >
+              <a class="button secondary" href="./demo/"
+                ><svg><use href="#run" /></svg>在线体验</a
+              >
+            </div>
+            <div class="meta">
+              Apple Silicon <i></i> MIT 开源 <i></i> <a href="#install">未公证 · 安装说明</a>
+            </div>
+          </div>
+          <div class="art" aria-hidden="true">
+            <div class="field"></div>
+            <svg viewBox="0 0 800 640" class="orbits" fill="none">
+              <defs>
+                <linearGradient id="light" x1="0%" x2="100%" y1="0%" y2="20%">
+                  <stop stop-color="#8d9ab9" stop-opacity=".11" />
+                  <stop offset=".42" stop-color="#aec8f6" stop-opacity=".55" />
+                  <stop offset=".78" stop-color="#ff9756" stop-opacity=".74" />
+                  <stop offset="1" stop-color="#ff601a" stop-opacity=".13" />
+                </linearGradient>
+              </defs>
+              <g transform="rotate(-23 400 320)" stroke="url(#light)">
+                <ellipse cx="400" cy="320" rx="409" ry="153" opacity=".65" />
+                <ellipse
+                  cx="400"
+                  cy="320"
+                  rx="382"
+                  ry="143"
+                  stroke-dasharray="1 7"
+                  stroke-width="2"
+                />
+                <ellipse cx="400" cy="320" rx="337" ry="126" opacity=".76" />
+                <ellipse cx="400" cy="320" rx="289" ry="106" opacity=".4" />
+                <ellipse cx="400" cy="320" rx="480" ry="186" opacity=".45" />
+                <ellipse class="spark" pathLength="1000" cx="400" cy="320" rx="409" ry="153" />
+                <ellipse class="spark slow" pathLength="1000" cx="400" cy="320" rx="337" ry="126" />
+              </g>
+              <g fill="#ffa460" class="hot">
+                <circle cx="639" cy="108" r="2.6" />
+                <circle cx="730" cy="268" r="2" />
+                <circle cx="661" cy="298" r="2.2" />
+                <circle cx="167" cy="530" r="2.8" />
+              </g>
+              <g stroke="#a8b5c9" opacity=".62">
+                <path d="M142 134h10m-5-5v10M679 468h10m-5-5v10M72 341h8m-4-4v8M572 56h8m-4-4v8" />
+              </g>
+            </svg>
+            <div class="pool"></div>
+            <img
+              class="core"
+              width="840"
+              height="840"
+              src="assets/core.webp"
+              alt=""
+              fetchpriority="high"
+            />
+          </div>
+        </div>
+      </section>
+      <div class="wrap engines">
+        <ul aria-label="支持的数据源">
+          <!-- engines -->
+        </ul>
+      </div>
+      <section class="wrap panels" id="features">
+        <div class="headline">
+          <h2>从查询到写入</h2>
+          <a href="./demo/"
+            >用示例库试试 <svg><use href="#go" /></svg
+          ></a>
+        </div>
+        <div class="showcase">
+          <div class="steps" aria-label="切换功能截图">
+            <button data-screen="data-dark" aria-pressed="true">
+              <b><span>01</span>浏览和编辑数据</b
+              ><span>在表格里筛选、排序和编辑。多处改动可以一起暂存，检查后再提交。</span>
+            </button>
+            <button data-screen="join-dark" aria-pressed="false">
+              <b><span>02</span>跨库联合查询</b
+              ><span
+                >一边查 PostgreSQL 订单，一边查 MySQL 客户。指定关联列，在 Mac 上合并结果并导出
+                CSV。</span
+              >
+            </button>
+            <button data-screen="write-dark" aria-pressed="false">
+              <b><span>03</span>写入确认与撤销</b
+              ><span
+                >先看 SQL 和预计影响的行数。撤销符合条件的修改前，会检查这条记录是否又被改过。</span
+              >
+            </button>
+            <button data-screen="ai-dark" aria-pressed="false">
+              <b><span>04</span>自选 AI 模型</b
+              ><span
+                >连接自己的模型服务或本地 Ollama。让 AI 帮忙查询和解释 SQL，写入提议由你确认。</span
+              >
+            </button>
+          </div>
+          <div class="screens">
+            <button class="screen" aria-label="放大应用截图">
+              <img
+                id="shot"
+                width="1280"
+                height="800"
+                loading="lazy"
+                alt="浏览和编辑数据"
+                src="assets/data-dark.png"
+              /><span
+                ><svg><use href="#zoom" /></svg
+              ></span>
+            </button>
+            <p id="caption" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
+      <section id="faq" class="wrap faq">
+        <h2>常见问题</h2>
+        <div>
+          <details id="install" open>
+            <summary>
+              如何在 Mac 上安装？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              本次提供 Apple Silicon（M 系列）安装包。请从
+              <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v{{version}}"
+                >GitHub Releases</a
+              >
+              下载 DMG 和 SHA256SUMS.txt，在下载目录运行
+              <code>shasum -a 256 -c SHA256SUMS.txt</code>。校验通过后打开 DMG，将 DBHarbor
+              拖到「应用程序」。
+            </p>
+            <p>
+              当前版本仅做了本地签名，未经过 Apple 公证。首次打开可能被 macOS
+              拦截，请在确认来源可信后阅读<a
+                href="https://github.com/yanQAQ/dbharbor-macos/blob/main/docs/USER_MANUAL.md#13-首次打开"
+                >安装说明</a
+              >。也可从源码构建。
+            </p>
+          </details>
+          <details>
+            <summary>
+              在线体验会连接我的数据库吗？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              在线体验只使用内置模拟数据，AI
+              回复也是演示内容。请勿输入真实的密码、密钥或业务数据。连接真实数据库、跨库执行和文件导出需要桌面应用。
+            </p>
+          </details>
+          <details>
+            <summary>
+              哪些数据会发给 AI？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              AI 是可选功能。使用时，对话、选中的表结构和 AI
+              工具的查询结果可能发往所配置的服务。关闭示例行读取后，查询结果仍可能回传。请根据数据权限选择服务和账号。
+            </p>
+          </details>
+          <details>
+            <summary>
+              每一次写入都能撤销吗？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              只有符合条件的行级变更支持直接撤销。部分高风险操作可借助快照恢复，权限变更等操作可能没有快照。请以确认卡片为准，重要数据仍需独立备份。
+            </p>
+          </details>
+          <details>
+            <summary>
+              使用 DBHarbor 需要付费吗？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              DBHarbor 以
+              <a href="https://github.com/yanQAQ/dbharbor-macos/blob/main/LICENSE">MIT 许可证</a>
+              开源，可免费使用，无需注册账号。如果接入收费的模型服务，用量费用由该服务商收取。
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a class="logo" href="#top"
+          ><img src="assets/icon.png" alt="" width="32" height="32" />DBHarbor</a
+        ><span>© 2026 yanQAQ</span
+        ><a href="https://github.com/yanQAQ/dbharbor-macos/issues">反馈问题</a
+        ><a href="https://github.com/yanQAQ/dbharbor-macos"
+          >GitHub <svg><use href="#out" /></svg
+        ></a>
+      </div>
+    </footer>
+    <dialog aria-label="应用截图"><button aria-label="关闭截图">×</button><img alt="" /></dialog>
+  </body>
+</html>

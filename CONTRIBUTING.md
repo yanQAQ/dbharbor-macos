@@ -40,11 +40,16 @@ New contributors can start by reviewing the [connection form](src/features/conne
 
 ## Desktop development
 
-Use macOS, Xcode Command Line Tools and Rust 1.94.1 with rustfmt and Clippy. Stop any running preview on port 1420 before starting Tauri. The desktop build can access real databases and Keychain. Use disposable databases and test credentials.
+Use Rust 1.94.1 with rustfmt and Clippy in addition to Node.js and pnpm. Stop any preview on port 1420 before starting Tauri. Use disposable databases and test credentials.
+
+- On macOS, install Xcode Command Line Tools. DBHarbor uses macOS Keychain.
+- On Windows 10/11 x64, install Visual Studio 2022 Build Tools with Desktop development with C++, MSVC and the Windows SDK. Use the MSVC Rust toolchain and the Microsoft Edge WebView2 Runtime. Run the commands in PowerShell. DBHarbor uses Windows Credential Manager.
 
 ```sh
 pnpm tauri dev
 ```
+
+On Windows, run `pnpm build:windows` for a per-user NSIS installer in `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. Setup downloads WebView2 if needed. The [Windows workflow](.github/workflows/windows.yml) runs native tests, checks the credential store with a disposable entry and uploads the unsigned installer as a build artifact.
 
 Cargo uses the default registry for a fresh checkout. If you prefer the USTC mirror, run `cp -n .cargo/ustc.toml .cargo/config.toml` in the project root. The local override is ignored by Git. The SSH fixture uses Alpine’s CDN by default. To select a mirror, use `APK_MIRROR=mirrors.ustc.edu.cn scripts/db-fixtures.sh up`.
 

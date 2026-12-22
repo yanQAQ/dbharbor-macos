@@ -1,3 +1,4 @@
+import { isMac, shortcuts } from "@/lib/platform";
 import { CircleHelp, LoaderCircle, LockKeyhole } from "@/components/ui/icons";
 import icon from "../../src-tauri/icons/128x128.png";
 import { NAV_ITEMS, type NavItem } from "@/app/navigation";
@@ -24,7 +25,7 @@ export function Sidebar() {
       <button
         type="button"
         key={id}
-        data-tip={compact ? label + "　⌘" + shortcut : undefined}
+        data-tip={compact ? label + "　" + shortcuts.label(shortcut) : undefined}
         title={compact ? undefined : translate(locale, `nav.${id}.desc`)}
         aria-label={label}
         aria-current={activeView === id ? "page" : undefined}
@@ -33,12 +34,12 @@ export function Sidebar() {
       >
         <Icon aria-hidden size={18} />
         <span>{label}</span>
-        <kbd>⌘{shortcut}</kbd>
+        <kbd>{shortcuts.label(shortcut)}</kbd>
       </button>
     );
   };
   return (
-    <aside className="sidebar" data-native={isTauri()}>
+    <aside className="sidebar" data-native={isMac && isTauri()}>
       <div className="logo-slot" data-tauri-drag-region>
         <button type="button" onClick={() => navigate("home")} aria-label="DBHarbor">
           <img src={icon} alt="" width="44" height="44" draggable={false} />

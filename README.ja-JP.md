@@ -8,7 +8,7 @@
   <a href="README.fr-FR.md" lang="fr">Français</a>
 </p>
 
-DBHarbor は macOS 向けのオープンソースのデータベースクライアントです。異なるサーバーのデータを結合し、書き込み前に変更内容を確認できます。対応する操作では変更の取り消しやスナップショットからの復元も可能です。
+DBHarbor は macOS と Windows 向けのオープンソースのデータベースクライアントです。異なるサーバーのデータを結合し、書き込み前に変更内容を確認できます。対応する操作では変更の取り消しやスナップショットからの復元も可能です。
 
 [ダウンロード](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [デモ](https://yanqaq.github.io/dbharbor-macos/demo/) · [英語ガイド](docs/GUIDE.md) · [コントリビューションガイド](CONTRIBUTING.md)
 
@@ -28,7 +28,7 @@ DBHarbor は macOS 向けのオープンソースのデータベースクライ�
 ## 主な機能
 
 - SQLite、PostgreSQL、MySQL（MariaDB を含む）、SQL Server、Redis、MongoDB に対応。サーバー接続には TLS と SSH トンネルを利用できます。
-- SQL 補完、実行計画、ER 図、スキーマ比較、インポートとエクスポート。異なる接続の結果を Mac 上で内部結合または左外部結合できます。両側の読み取り時点は異なることがあります。
+- SQL 補完、実行計画、ER 図、スキーマ比較、インポートとエクスポート。異なる接続の結果をローカルで内部結合または左外部結合できます。両側の読み取り時点は異なることがあります。
 - 書き込み時にリスクと対象を確認します。取り消しや復元の可否は操作とデータベースによって異なります。別途バックアップを用意してください。
 - AI アシスタントは任意です。OpenAI 互換 API、Anthropic、Gemini、Ollama に対応します。会話、スキーマ、クエリ結果が選択したサービスに送信される場合があります。
 
@@ -43,8 +43,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-デスクトップ版には macOS、Xcode Command Line Tools、Rust 1.94.1 が必要です。プレビューを停止して `pnpm tauri dev` を実行してください。
+デスクトップ版には Rust 1.94.1 と、macOS では Xcode Command Line Tools、Windows 10/11 x64 では [MSVC と WebView2](CONTRIBUTING.md#desktop-development) が必要です。Windows では `pnpm build:windows` でインストーラーを作成し、手動で更新します。⌘ の代わりに Ctrl を使います。プレビューを停止して `pnpm tauri dev` を実行してください。
 
-日本語での [Issue](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose) やプルリクエストも歓迎します。不具合の報告には再現手順、アプリと macOS のバージョン、データベースの種類を添え、個人情報や接続情報を除いてください。[日本語ファイル](src/locales/ja-JP.json)を編集したら、`pnpm i18n:check` で確認できます。コードの変更には `pnpm check` と `pnpm build` を実行してください。
+日本語での [Issue](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose) やプルリクエストも歓迎します。不具合の報告には再現手順、アプリと OS のバージョン、データベースの種類を添え、個人情報や接続情報を除いてください。[日本語ファイル](src/locales/ja-JP.json)を編集したら、`pnpm i18n:check` で確認できます。コードの変更には `pnpm check` と `pnpm build` を実行してください。
 
 [翻訳の手順](CONTRIBUTING.md#translations) · [MIT](LICENSE) © 2026 yanQAQ

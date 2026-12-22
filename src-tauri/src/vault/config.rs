@@ -135,7 +135,7 @@ pub fn sqlite_path(path: &str) -> Result<PathBuf, AppError> {
     if path.contains('\0') {
         return Err(validation("数据库文件路径里有无效字符"));
     }
-    if !path.starts_with('/') {
+    if !crate::file_paths::is_absolute_file_path(Path::new(path)) {
         return Err(validation("数据库文件需要绝对路径"));
     }
     Ok(PathBuf::from(path))
@@ -293,6 +293,12 @@ mod tests {
     use super::*;
     use crate::drivers::endpoint::{SslMode, SslSettings};
 
+    const DEMO: &str = if cfg!(windows) {
+        "C:/tmp/demo.db"
+    } else {
+        "/tmp/demo.db"
+    };
+
     fn file(dir: &Path) -> ConfigFile {
         ConfigFile::new(dir.join("config").join("connections.json"))
     }
@@ -305,7 +311,7 @@ mod tests {
             favorite: true,
             read_only: false,
             target: ConnectionTarget::Sqlite {
-                path: "/tmp/demo.db".to_string(),
+                path: DEMO.to_string(),
             },
             created_at: 1_700_000_000_000,
         }
@@ -391,9 +397,11 @@ mod tests {
         };
 
         let duplicate = write(
-            r#"{"version":1,"connections":[
-            {"id":"x","name":"A","kind":"sqlite","path":"/tmp/a.db","createdAt":1},
-            {"id":"x","name":"B","kind":"sqlite","path":"/tmp/b.db","createdAt":1}]}"#,
+            &serde_json::json!({
+                "version": 1,
+                "connections": [sample("x"), sample("x")]
+            })
+            .to_string(),
         );
         assert!(
             duplicate.message.contains("重复的连接 id"),
@@ -412,7 +420,7 @@ mod tests {
     #[test]
     fn fields_are_validated() {
         let target = ConnectionTarget::Sqlite {
-            path: "/tmp/demo.db".to_string(),
+            path: DEMO.to_string(),
         };
         let check = |name: &str, color: Option<&str>| {
             check_common_fields(name, color, &target)
@@ -444,10 +452,32 @@ mod tests {
             sqlite_path("/tmp/a\0.db").unwrap_err().code,
             ErrorCode::Validation
         );
-        assert_eq!(
-            sqlite_path("/Users/me/我的 数据库.db").unwrap(),
-            PathBuf::from("/Users/me/我的 数据库.db")
-        );
+        let path = std::env::temp_dir().join("我的 数据库.db");
+        assert_eq!(sqlite_path(path.to_str().unwrap()).unwrap(), path);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_require_a_drive_root_or_a_share() {
+        for path in [
+            r"C:\数据 库\订单.db",
+            "D:/data/test.db",
+            r"\\server\share\test.db",
+        ] {
+            assert_eq!(sqlite_path(path).unwrap(), PathBuf::from(path));
+        }
+        for path in [
+            r"C:relative.db",
+            r"\rooted.db",
+            "/tmp/test.db",
+            r"\\.\pipe\name",
+            r"C:\temp\NUL.db",
+            r"C:\temp\com1.db",
+            r"C:\temp\data.db:stream",
+            r"C:\temp\live.db.",
+        ] {
+            assert_eq!(sqlite_path(path).unwrap_err().code, ErrorCode::Validation);
+        }
     }
 
     #[test]
@@ -579,7 +609,10 @@ mod tests {
     fn the_target_is_flattened_into_the_config() {
         let json = serde_json::to_string(&sample("a")).unwrap();
         assert!(json.contains(r#""kind":"sqlite""#), "{json}");
-        assert!(json.contains(r#""path":"/tmp/demo.db""#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&json).unwrap()["path"],
+            DEMO
+        );
         assert!(json.contains(r#""createdAt":1700000000000"#), "{json}");
         let parsed: ConnectionConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, sample("a"));

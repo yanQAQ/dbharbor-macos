@@ -1,8 +1,14 @@
-# Using DBHarbor on macOS
+# Using DBHarbor on macOS and Windows
 
 [Project home](../README.md) · [简体中文手册](USER_MANUAL.md) · [Contributing](../CONTRIBUTING.md)
 
 ## Installation and updates
+
+### Windows 10/11 x64
+
+[Build the installer](../CONTRIBUTING.md#desktop-development) or use the unsigned installer from a trusted Windows workflow run. Run `*-setup.exe` and allow setup to install WebView2 if needed. For updates, save your work, quit DBHarbor and run the newer installer. Use Ctrl for ⌘, Shift for ⇧ and Enter for ⏎ throughout this guide. For example, press `Ctrl+Enter` to run SQL and `Ctrl+Shift+F` to format it.
+
+### macOS
 
 The [v1.2.0 release](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) targets Apple Silicon on macOS 11 or later. Intel users need to [build from source](../CONTRIBUTING.md#desktop-development).
 
@@ -75,7 +81,7 @@ Open **Recovery** with `⌘5`. Eligible row changes have before and after record
 
 ## Local data
 
-Saved passwords live in macOS Keychain. The app keeps local history in `harbor.db` and snapshots in `snapshots/`. Use **Settings → Storage** to check usage. SQL drafts, history and snippets may contain sensitive information. Keep local data files out of bug reports.
+Saved passwords live in macOS Keychain or Windows Credential Manager. On Windows, the default data folder is `%APPDATA%\com.yanqaq.dbharbor`. The app keeps local history in `harbor.db` and snapshots in `snapshots/`. Use **Settings → Storage** to check usage. SQL drafts, history and snippets may contain sensitive information. Keep local data files out of bug reports.
 
 The optional SQL schema cache is off by default. When enabled, it stores object lists and default ER diagrams in plaintext, including table and column names, types and relationships. The cache excludes table rows, SQL text, DDL and credentials. Entries are reused for up to 24 hours, with a 32 MiB total limit. Reconnecting fetches fresh metadata alongside the preview. Disable the cache to clear it.
 

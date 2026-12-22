@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useEffect } from "react";
 import { requestCloseActiveTab, requestFocusChat, requestRefresh } from "@/app/events";
 import { NAV_ITEMS } from "@/app/navigation";
@@ -8,10 +9,10 @@ import { useUiStore } from "@/stores/ui";
 import { useWorkspaceStore } from "@/stores/workspace";
 
 /**
- * 全局快捷键：
+ * 全局快捷键（Windows 用 Ctrl 代替 ⌘）：
  * ⌘, 设置 · ⌘1…⌘6 切换视图 · ⌘N 新建连接 · ⌘T / ⌘K 快速打开 · ⌘W 关闭当前标签 · ⌘R 刷新 ·
  * ⌘L 聚焦 AI 助手的输入框 · ⇧⌘Z 撤销当前连接上最近一次写操作。
- * 其余带 ⇧ ⌥ ⌃ 的组合不处理，留给以后的"变体"快捷键。
+ * 输入框中的重做以及长按按键的重复事件不能触发数据库撤销。
  *
  * 焦点所在的控件已经处理过的按键不再管：例如 SQL 编辑器里的 ⇧⌘Z 是"重做输入"，
  * 不能变成去撤销数据库里的写操作。
@@ -51,10 +52,10 @@ export function useGlobalShortcuts(): void {
       }
       // 帮助面板打开时屏蔽所有全局 ⌘ 快捷键，防止浏览快捷键清单时误触后台撤销（⇧⌘Z）、关标签或遮挡弹窗
       if (helpOpen || hasOpenModal() || document.querySelector('[role="dialog"]')) return;
-      if (!event.metaKey || event.altKey || event.ctrlKey) return;
+      if (!shortcuts.matches(event)) return;
       // ⇧⌘Z：撤销最近一次写操作（不是"重做"）
       if (event.shiftKey) {
-        if (event.key.toLowerCase() === "z") {
+        if (event.key.toLowerCase() === "z" && !isEditableTarget(event.target) && !event.repeat) {
           event.preventDefault();
           void undoActiveConnection();
         }

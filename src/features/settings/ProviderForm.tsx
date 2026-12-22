@@ -194,7 +194,7 @@ function secretsOf(draft: Draft, storedHeaderNames: readonly string[]): Provider
 
 /**
  * 新建 / 编辑 AI 渠道的表单。调用方用 `key` 区分不同的渠道，切换编辑对象时状态重新初始化。
- * API Key 和自定义请求头只进钥匙串：已存的值不会回传，这里只显示"已保存"。
+ * API Key 和自定义请求头只进系统凭据库：已存的值不会回传，这里只显示"已保存"。
  */
 export function ProviderForm({
   editing,
@@ -412,7 +412,7 @@ export function ProviderForm({
             onClear={(clear) => patch({ apiKey: { ...draft.apiKey, clear } })}
           />
           <p className="-mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-            API Key 只存进系统钥匙串，不写进任何文件，保存后不会再显示。
+            API Key 只存进系统凭据库，不写进任何文件，保存后不会再显示。
           </p>
         </FormSection>
 
@@ -522,7 +522,7 @@ export function ProviderForm({
           </Field>
           <Field
             label="自定义请求头"
-            hint="网关要求的额外请求头。值和 API Key 一样只存进钥匙串；已保存的值留空表示沿用。"
+            hint="网关要求的额外请求头。值和 API Key 一样只存进系统凭据库；已保存的值留空表示沿用。"
           >
             <div className="flex flex-col gap-2">
               {draft.headers.map((row) => (

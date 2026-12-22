@@ -1,6 +1,6 @@
 //! 凭据存取。密码只进系统钥匙串，不进 JSON、日志和错误信息。
 //!
-//! 上层只依赖 [`SecretStore`] 这个抽象：生产环境用 macOS 钥匙串，测试用进程内实现。
+//! 上层只依赖 [`SecretStore`] 这个抽象：生产环境用 macOS 钥匙串或 Windows 凭据管理器，测试用进程内实现。
 
 use serde::Deserialize;
 
@@ -163,24 +163,24 @@ pub fn load_secrets(store: &dyn SecretStore, connection_id: &str) -> Result<Secr
 
 /// 交给应用使用的实现。
 pub fn system_secret_store() -> Box<dyn SecretStore> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         Box::new(keychain::KeychainSecrets::new("DBHarbor"))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         Box::new(unsupported::UnsupportedSecrets)
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod keychain {
     use keyring::{Entry, Error};
 
     use super::SecretStore;
     use crate::error::{AppError, ErrorCode};
 
-    /// macOS 钥匙串。同一个 service 下的条目按账户名区分。
+    /// 系统凭据库。同一个 service 下的条目按账户名区分。
     pub struct KeychainSecrets {
         service: String,
     }
@@ -195,7 +195,10 @@ mod keychain {
 
     fn failed(action: &str, err: Error) -> AppError {
         // keyring 的错误文本只含服务名、账户名和系统原因，不含密码本身
-        AppError::new(ErrorCode::Keychain, format!("钥匙串{action}失败：{err}"))
+        AppError::new(
+            ErrorCode::Keychain,
+            format!("系统凭据库{action}失败：{err}"),
+        )
     }
 
     impl SecretStore for KeychainSecrets {
@@ -223,7 +226,7 @@ mod keychain {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod unsupported {
     //! 没有接入原生密钥库的平台：所有操作一律失败。
     //! 不悄悄把密码丢掉，也不降级存到别处。
@@ -390,9 +393,9 @@ mod slot_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests {
-    //! 真实钥匙串的往返测试。默认不跑（标记为 ignore），因为它会在用户的登录钥匙串里创建条目。
+    //! 真实系统凭据库的往返测试。默认不跑（标记为 ignore），因为它会在用户的系统凭据库里创建条目。
     //! 需要时显式运行：`cargo test keychain -- --ignored`。
     //!
     //! 条目在创建它的同一个进程里读取，macOS 不会弹授权提示；
@@ -401,7 +404,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "会写入真实的登录钥匙串；需要时用 cargo test keychain -- --ignored 运行"]
+    #[ignore = "会写入真实的系统凭据库；需要时用 cargo test keychain -- --ignored 运行"]
     fn keychain_round_trip() {
         let store = keychain::KeychainSecrets::new("DBHarbor-test");
         let stamp = std::time::SystemTime::now()

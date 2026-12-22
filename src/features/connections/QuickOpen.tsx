@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -84,7 +85,7 @@ export function QuickOpen() {
       {
         key: "command:new-connection",
         label: t("nav.new") + "…",
-        hint: "⌘N",
+        hint: shortcuts.label("N"),
         section: "quick.commands",
         icon: Plus,
         run: () => useConnectionFormStore.getState().openNew(),
@@ -94,7 +95,7 @@ export function QuickOpen() {
             {
               key: "command:close-tab",
               label: t("quick.closeTab"),
-              hint: "⌘W",
+              hint: shortcuts.label("W"),
               section: "quick.commands" as const,
               icon: X,
               run: () => requestCloseActiveTab(),
@@ -104,7 +105,7 @@ export function QuickOpen() {
       {
         key: "command:refresh",
         label: t("quick.refresh"),
-        hint: "⌘R",
+        hint: shortcuts.label("R"),
         section: "quick.commands",
         icon: RefreshCw,
         run: () => requestRefresh(),
@@ -112,7 +113,7 @@ export function QuickOpen() {
       ...NAV_ITEMS.map((item): Item => ({
         key: "view:" + item.id,
         label: t(`nav.${item.id}`),
-        hint: "⌘" + item.shortcut,
+        hint: shortcuts.label(item.shortcut),
         section: "quick.commands",
         icon: item.icon,
         run: () => useUiStore.getState().navigate(item.id),

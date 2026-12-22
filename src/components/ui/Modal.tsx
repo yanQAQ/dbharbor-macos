@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "@/components/ui/icons";
@@ -64,13 +65,7 @@ export function Modal({
     pushModal(token);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || !isTopModal(token)) return;
-      if (
-        event.metaKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "w"
-      ) {
+      if (shortcuts.matches(event) && !event.shiftKey && event.key.toLowerCase() === "w") {
         event.preventDefault();
         closeTabRef.current?.();
         return;

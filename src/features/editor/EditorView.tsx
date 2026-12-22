@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import type { Translator } from "@/lib/i18n";
 import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -682,11 +683,12 @@ function Toolbar({
         size="sm"
         onClick={() => onRun("current")}
         disabled={!canRun}
-        title={t("help.sc.run") + " (⌘ ↵)"}
+        title={t("help.sc.run") + ` (${shortcuts.label("Enter")})`}
         data-run="current"
       >
         <Play className="h-3.5 w-3.5" aria-hidden />
-        {t("editor.run")} <kbd className="font-sans text-[10px] opacity-80">⌘ ↵</kbd>
+        {t("editor.run")}{" "}
+        <kbd className="font-sans text-[10px] opacity-80">{shortcuts.label("Enter")}</kbd>
       </Button>
       <Button
         size="sm"
@@ -716,7 +718,7 @@ function Toolbar({
         {t("editor.join")}
       </Button>
       <Button
-        title={t("help.sc.explain") + " (⌘E)"}
+        title={t("help.sc.explain") + ` (${shortcuts.label("E")})`}
         size="sm"
         onClick={() => onRun("explain")}
         disabled={!canRun}
@@ -725,7 +727,11 @@ function Toolbar({
         EXPLAIN
       </Button>
       <span className="mx-1 h-5 w-px bg-neutral-200 dark:bg-neutral-800" aria-hidden />
-      <IconButton icon={AlignLeft} label={t("editor.format") + " (⇧⌘F)"} onClick={onFormat} />
+      <IconButton
+        icon={AlignLeft}
+        label={t("editor.format") + ` (${shortcuts.label("F", true)})`}
+        onClick={onFormat}
+      />
       <IconButton
         icon={Star}
         label={t("editor.favorite")}

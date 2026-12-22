@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { requestRefresh } from "@/app/events";
 import { errorMessage } from "@/lib/error";
 import { ipc } from "@/lib/ipc";
@@ -56,7 +57,9 @@ function undoneToast(report: ExecutionReport, again: () => void): void {
     `已撤销：改回 ${report.rowsAffected} 行`,
     "success",
     // 撤销本身也留着底，刚撤销完它就是最近一次可以撤销的写操作
-    report.undoable ? { label: "再撤销一次 ⇧⌘Z", onClick: again } : undefined,
+    report.undoable
+      ? { label: `再撤销一次 ${shortcuts.label("Z", true)}`, onClick: again }
+      : undefined,
   );
 }
 
@@ -86,7 +89,10 @@ export function toastExecuted(connectionId: string, report: ExecutionReport, act
     `${action}：执行 ${report.statements} 条语句，影响 ${report.rowsAffected} 行`,
     "success",
     report.undoable
-      ? { label: "撤销 ⇧⌘Z", onClick: () => void undoAndToast(connectionId) }
+      ? {
+          label: `撤销 ${shortcuts.label("Z", true)}`,
+          onClick: () => void undoAndToast(connectionId),
+        }
       : undefined,
   );
 }

@@ -29,10 +29,9 @@ const OS_LABELS: Readonly<Record<string, string>> = {
   browser: "Browser",
 };
 
-const ARCH_LABELS: Readonly<Record<string, string>> = {
+const MAC_ARCH_LABELS: Readonly<Record<string, string>> = {
   aarch64: "Apple Silicon",
   x86_64: "Intel",
-  web: "Preview",
 };
 
 function engineStatus(info: AppInfo | null, error: string | null, locale: Locale): EngineStatus {
@@ -57,7 +56,7 @@ function versionLabel(info: AppInfo | null): string {
   if (!info) return `v${APP_VERSION}`;
   if (info.os === "browser") return `v${info.version}`;
   const os = OS_LABELS[info.os] ?? info.os;
-  const arch = ARCH_LABELS[info.arch] ?? info.arch;
+  const arch = info.os === "macos" ? (MAC_ARCH_LABELS[info.arch] ?? info.arch) : info.arch;
   return `${info.version} · ${os} · ${arch}`;
 }
 

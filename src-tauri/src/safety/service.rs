@@ -530,7 +530,7 @@ fn protections(job: &Job) -> Vec<String> {
     let mut out = Vec::new();
     if let Body::Rows(arrangement) = &job.body {
         if arrangement.expected_undoable() {
-            out.push("逐行留底：记下每一行的原值，执行后可以用 ⇧⌘Z 撤销".to_string());
+            out.push("逐行留底：记下每一行的原值，执行后可以撤销".to_string());
         }
         if arrangement
             .images

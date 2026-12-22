@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -462,7 +463,7 @@ export function MongoWorkspace({ tab }: { tab: WorkspaceTab }) {
           )}
           <IconButton
             icon={RefreshCw}
-            label="刷新集合列表（⌘R）"
+            label={`刷新集合列表（${shortcuts.label("R")}）`}
             onClick={() => {
               void loadOverview();
               if (selectedDb) void loadCollections(selectedDb, true);

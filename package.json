@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT",
   "version": "1.2.0",
-  "description": "Open-source macOS database client with cross-database joins, guarded writes and optional AI",
+  "description": "Open-source macOS and Windows database client with cross-database joins, guarded writes and optional AI",
   "type": "module",
   "packageManager": "pnpm@10.10.0",
   "engines": {
@@ -22,6 +22,7 @@
     "i18n:check": "node scripts/check-i18n.mjs",
     "check": "pnpm i18n:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm mock:parity && pnpm cache:check",
     "tauri": "tauri",
+    "build:windows": "tauri build --target x86_64-pc-windows-msvc --bundles nsis",
     "icon": "bash scripts/gen-icon.sh"
   },
   "dependencies": {

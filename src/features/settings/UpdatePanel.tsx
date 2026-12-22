@@ -3,7 +3,8 @@ import { Toggle } from "@/components/ui/controls";
 import { isTauri } from "@/lib/tauri";
 import { pendingCount, usePendingStore } from "@/stores/pendingEdits";
 import { useTranslate } from "@/lib/useTranslate";
-import { useUpdates } from "@/stores/updates";
+import { useUiStore } from "@/stores/ui";
+import { canUpdateInApp, useUpdates } from "@/stores/updates";
 
 export function UpdatePanel() {
   const t = useTranslate();
@@ -12,16 +13,22 @@ export function UpdatePanel() {
   );
   const { phase, release, startup, progress, error, check, install, setStartup, openReleases } =
     useUpdates();
-  if (!isTauri()) return null;
+  const info = useUiStore((s) => s.appInfo);
+  if (!isTauri() || !info) return null;
+  const supported = canUpdateInApp(info);
   const installing = phase === "installing";
   return (
     <div className="space-y-3 p-4 text-[13px]" data-updates>
-      <Toggle
-        label={t("updates.startup")}
-        description={t("updates.desc")}
-        checked={startup}
-        onChange={setStartup}
-      />
+      {supported ? (
+        <Toggle
+          label={t("updates.startup")}
+          description={t("updates.desc")}
+          checked={startup}
+          onChange={setStartup}
+        />
+      ) : (
+        <p>{t("updates.manual")}</p>
+      )}
       <div className="space-y-1" role="status">
         {phase === "current" && <p>{t("updates.current")}</p>}
         {release && phase === "available" && (
@@ -51,7 +58,7 @@ export function UpdatePanel() {
             {t("updates.install")}
           </Button>
         )}
-        {!installing && phase !== "installed" && (
+        {supported && !installing && phase !== "installed" && (
           <Button variant="secondary" onClick={() => void check()} disabled={phase === "checking"}>
             {phase === "checking" ? t("updates.checking") : t("updates.check")}
           </Button>

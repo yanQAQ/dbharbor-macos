@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useState } from "react";
 import {
   ArrowUpRight,
@@ -57,13 +58,13 @@ export function HomeView() {
     {
       icon: Sparkles,
       label: t("nav.ai"),
-      shortcut: "⌘4",
+      shortcut: shortcuts.label("4"),
       desc: t("home.assist"),
       action: () => navigate("ai"),
     },
     {
       icon: History,
-      shortcut: "⌘5",
+      shortcut: shortcuts.label("5"),
       label: t("nav.history"),
       desc: t("home.restore"),
       action: () => navigate("history"),

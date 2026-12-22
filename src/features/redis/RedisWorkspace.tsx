@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Database,
@@ -304,7 +305,7 @@ export function RedisWorkspace({ tab }: { tab: WorkspaceTab }) {
           )}
           <IconButton
             icon={RefreshCw}
-            label="刷新键列表（⌘R）"
+            label={`刷新键列表（${shortcuts.label("R")}）`}
             onClick={() => {
               void loadOverview();
               void runScan({ append: false });

@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { ChevronRight, Network, Search, SquareTerminal } from "@/components/ui/icons";
 import { Button } from "@/components/ui/Button";
@@ -56,7 +57,7 @@ export function ConnectionOverview({ tab }: { tab: WorkspaceTab }) {
           </Button>
           <Button onClick={() => setPickerOpen(true)}>
             <Search size={15} />
-            {t("quick.title")} <kbd className="opacity-60">⌘K</kbd>
+            {t("quick.title")} <kbd className="opacity-60">{shortcuts.label("K")}</kbd>
           </Button>
         </div>
         <div className="mb-3 flex items-center gap-2 font-semibold">

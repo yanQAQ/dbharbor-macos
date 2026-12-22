@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import type { IpcApi } from "./ipc";
 import { AppError } from "./error";
 import type {
@@ -437,7 +438,9 @@ export function createChatMock(context: ChatMockContext): ChatMockApi {
             sql,
             "```",
             "",
-            outcome.undoable ? "要撤销可以按 ⇧⌘Z，或者到变更历史里操作。" : "",
+            outcome.undoable
+              ? `要撤销可以按 ${shortcuts.label("Z", true)}，或者到变更历史里操作。`
+              : "",
           ]
             .filter(Boolean)
             .join("\n");

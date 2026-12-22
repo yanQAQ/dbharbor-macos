@@ -8,7 +8,7 @@
   <a href="README.fr-FR.md" lang="fr">Français</a>
 </p>
 
-DBHarbor est un client de bases de données open source pour macOS. Il permet de croiser des données de plusieurs serveurs, de vérifier les écritures avant exécution et de restaurer les modifications lorsque l’opération le permet.
+DBHarbor est un client de bases de données open source pour macOS et Windows. Il permet de croiser des données de plusieurs serveurs, de vérifier les écritures avant exécution et de restaurer les modifications lorsque l’opération le permet.
 
 [Télécharger](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [Essayer la démo](https://yanqaq.github.io/dbharbor-macos/demo/) · [Guide en anglais](docs/GUIDE.md) · [Contribuer](CONTRIBUTING.md)
 
@@ -29,7 +29,7 @@ La version distribuée cible les Mac Apple Silicon sous macOS 11 ou ultérieur. 
 
 - Connectez SQLite, PostgreSQL, MySQL (dont MariaDB), SQL Server, Redis et MongoDB. Les connexions aux serveurs prennent en charge TLS et les tunnels SSH.
 - Utilisez la complétion SQL, les plans d’exécution, les diagrammes ER, la comparaison de schémas et les outils d’import et d’export.
-- Effectuez une jointure interne ou gauche sur votre Mac. Les résultats des deux requêtes peuvent refléter des instants différents.
+- Effectuez une jointure interne ou gauche sur votre ordinateur. Les résultats des deux requêtes peuvent refléter des instants différents.
 - Vérifiez le risque avant chaque écriture. L’annulation et la restauration dépendent du moteur et de l’opération. Gardez des sauvegardes indépendantes.
 - L’assistant IA facultatif accepte les API compatibles OpenAI, Anthropic, Gemini et Ollama. Le fournisseur choisi peut recevoir vos messages, des schémas et les résultats des requêtes.
 
@@ -44,8 +44,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-L’application de bureau nécessite macOS, Xcode Command Line Tools et Rust 1.94.1. Arrêtez l’aperçu et lancez `pnpm tauri dev`.
+L’application de bureau nécessite Rust 1.94.1 et Xcode Command Line Tools sur macOS ou [les outils MSVC et WebView2](CONTRIBUTING.md#desktop-development) sur Windows 10/11 x64. Sous Windows, `pnpm build:windows` crée le programme d’installation et les mises à jour sont manuelles. Utilisez Ctrl à la place de ⌘. Arrêtez l’aperçu et lancez `pnpm tauri dev`.
 
-Vous pouvez [signaler un problème](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose) ou soumettre une modification en français. Précisez les étapes, les versions de l’application et de macOS et le moteur utilisé. Retirez les identifiants et les données privées. Pour corriger une traduction, modifiez [fr-FR.json](src/locales/fr-FR.json) puis lancez `pnpm i18n:check`. Pour le code, lancez aussi `pnpm check` et `pnpm build`.
+Vous pouvez [signaler un problème](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose) ou soumettre une modification en français. Précisez les étapes, les versions de l’application et du système et le moteur utilisé. Retirez les identifiants et les données privées. Pour corriger une traduction, modifiez [fr-FR.json](src/locales/fr-FR.json) puis lancez `pnpm i18n:check`. Pour le code, lancez aussi `pnpm check` et `pnpm build`.
 
 [Guide de traduction](CONTRIBUTING.md#translations) · [MIT](LICENSE) © 2026 yanQAQ

@@ -273,7 +273,7 @@ impl ProviderService {
     }
 
     /// 一份（可能还没保存的）表单加上它的密钥，整理成可以直接发请求的样子。
-    /// 编辑已有渠道时，表单里没填的密钥沿用钥匙串里已保存的。
+    /// 编辑已有渠道时，表单里没填的密钥沿用系统凭据库里已保存的。
     fn resolve(
         &self,
         input: &ProviderInput,
@@ -299,7 +299,7 @@ impl ProviderService {
     }
 
     /// 发起一次对话请求：每一步事件交给 `sink`，返回完整的回复和这一次的账。
-    /// 只用保存过的渠道（按 id 取配置和钥匙串里的密钥）。
+    /// 只用保存过的渠道（按 id 取配置和系统凭据库里的密钥）。
     ///
     /// 发出去之前过三道闸：请求本身合法；历史放不进上下文预算时从最旧的一轮起整轮裁掉；
     /// 今天的用量预算不够就不发——够的话先把最坏情况记进账本，再发。
@@ -454,7 +454,7 @@ impl ProviderService {
         };
         if let Err(err) = self.config.save(&file) {
             // 逐项恢复。一项恢复失败不该拦住其余项：能恢复的都恢复，最后把失败的那一项如实报告——
-            // 配置没存上，但钥匙串里有一项已经不是原来的了
+            // 配置没存上，但系统凭据库里有一项已经不是原来的了
             let mut unrecovered = None;
             for (slot, previous) in touched {
                 let account = slot.account(&provider.id);
@@ -470,7 +470,7 @@ impl ProviderService {
                 Some(cleanup) => Err(AppError::new(
                     cleanup.code,
                     format!(
-                        "渠道没有保存成功，而且钥匙串里的密钥没能全部恢复原样（{}）：请打开渠道设置重新填写 API Key 和自定义请求头",
+                        "渠道没有保存成功，而且系统凭据库里的密钥没能全部恢复原样（{}）：请打开渠道设置重新填写 API Key 和自定义请求头",
                         cleanup.message
                     ),
                 )),
@@ -508,7 +508,7 @@ impl ProviderService {
         self.view(&copy, &file)
     }
 
-    /// 删除渠道：配置、钥匙串里的密钥一起清掉；它是默认渠道时默认渠道随之空出来。
+    /// 删除渠道：配置、系统凭据库里的密钥一起清掉；它是默认渠道时默认渠道随之空出来。
     pub fn delete(&self, id: &str) -> Result<(), AppError> {
         let _guard = lock(&self.write_lock)?;
         let mut file = self.config.load()?;
@@ -528,7 +528,7 @@ impl ProviderService {
             self.secrets.delete(&slot.account(id)).map_err(|err| {
                 AppError::new(
                     err.code,
-                    format!("渠道已删除，但钥匙串里的密钥没有清除：{}", err.message),
+                    format!("渠道已删除，但系统凭据库里的密钥没有清除：{}", err.message),
                 )
             })?;
         }
@@ -725,7 +725,7 @@ mod tests {
         let saved = service.save(input(None, "官方"), Some(changes)).unwrap();
         let id = &saved.config.id;
 
-        // 钥匙串里是两项，账户名带 provider: 前缀
+        // 系统凭据库里是两项，账户名带 provider: 前缀
         assert_eq!(
             stored(&secrets),
             std::collections::BTreeMap::from([
@@ -789,7 +789,7 @@ mod tests {
         service.save(input(Some(id), "官方"), None).unwrap();
         assert_eq!(secrets.stored().len(), 2);
 
-        // 显式清除：钥匙串里的项删掉，视图随之变化
+        // 显式清除：系统凭据库里的项删掉，视图随之变化
         let clear: ProviderSecrets =
             serde_json::from_str(r#"{"apiKey":null,"headers":null}"#).unwrap();
         let saved = service.save(input(Some(id), "官方"), Some(clear)).unwrap();
@@ -896,7 +896,7 @@ mod tests {
             {
                 return Err(AppError::new(
                     ErrorCode::Keychain,
-                    "模拟：钥匙串里的项删不掉",
+                    "模拟：系统凭据库里的项删不掉",
                 ));
             }
             self.inner.delete(account)
@@ -941,7 +941,7 @@ mod tests {
             "{}",
             err.message
         );
-        // 配置没存上；钥匙串里留着的是没来得及恢复的新密钥——所以才要让人重新填
+        // 配置没存上；系统凭据库里留着的是没来得及恢复的新密钥——所以才要让人重新填
         assert_eq!(service.list().unwrap(), std::slice::from_ref(&saved));
         assert_eq!(
             secrets
@@ -967,12 +967,13 @@ mod tests {
         let err = service.delete(&id).unwrap_err();
         assert_eq!(err.code, ErrorCode::Keychain);
         assert!(
-            err.message.contains("渠道已删除，但钥匙串里的密钥没有清除"),
+            err.message
+                .contains("渠道已删除，但系统凭据库里的密钥没有清除"),
             "{}",
             err.message
         );
         assert!(!err.message.contains(KEY), "{}", err.message);
-        // 配置已经删掉了；钥匙串里那一项还在——这正是要如实告诉用户的原因
+        // 配置已经删掉了；系统凭据库里那一项还在——这正是要如实告诉用户的原因
         assert!(service.list().unwrap().is_empty());
         assert!(secrets
             .inner
@@ -1064,7 +1065,7 @@ mod tests {
             service.list().unwrap().iter().all(|view| !view.is_default),
             "删掉的是默认渠道，默认随之空出来"
         );
-        // 钥匙串里只剩第二个渠道的密钥
+        // 系统凭据库里只剩第二个渠道的密钥
         assert_eq!(stored(&secrets).len(), 1);
         assert!(secrets
             .stored()
@@ -1498,7 +1499,7 @@ mod online {
         let mut form = form(Protocol::Anthropic, &server.base_url, "claude-sonnet-4-5");
         form.id = Some(view.config.id.clone());
 
-        // 编辑已有渠道、表单里没填密钥：用钥匙串里保存的
+        // 编辑已有渠道、表单里没填密钥：用系统凭据库里保存的
         service.test(&form, None).await.unwrap();
         assert_eq!(key_sent(&server.last()).as_deref(), Some(KEY));
 
@@ -1516,7 +1517,7 @@ mod online {
         assert_eq!(models, ["claude-sonnet-4-5"]);
         assert_eq!(key_sent(&server.last()).as_deref(), Some(TYPED));
 
-        // 现填的密钥只在这一次请求里用：钥匙串里还是原来那把
+        // 现填的密钥只在这一次请求里用：系统凭据库里还是原来那把
         let stored: std::collections::BTreeMap<String, String> =
             secrets.stored().into_iter().collect();
         assert_eq!(

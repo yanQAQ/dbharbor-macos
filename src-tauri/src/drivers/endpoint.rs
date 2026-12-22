@@ -3,7 +3,7 @@
 //! 这些类型只描述"连到哪里、怎么连"，不含任何执行逻辑；`vault` 把它们存进配置文件，
 //! 驱动拿着它们建连接。密码、私钥口令永远不在这里出现，只在 [`Secrets`] 里。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -237,7 +237,9 @@ impl SslSettings {
                 let Some(ca_file) = &self.ca_file else {
                     return Err(validation("自定义 CA 模式需要选择一个 CA 证书文件"));
                 };
-                if !ca_file.starts_with('/') || ca_file.contains('\0') {
+                if !crate::file_paths::is_absolute_file_path(Path::new(ca_file))
+                    || ca_file.contains('\0')
+                {
                     return Err(validation("CA 证书文件需要绝对路径"));
                 }
                 if !ca_file.trim().is_empty() {
@@ -261,7 +263,7 @@ impl SslSettings {
 impl SshAuth {
     pub fn validate(&self) -> Result<(), AppError> {
         if let SshAuth::PrivateKey { file } = self {
-            if !file.starts_with('/') || file.contains('\0') {
+            if !crate::file_paths::is_absolute_file_path(Path::new(file)) || file.contains('\0') {
                 return Err(validation("SSH 私钥文件需要绝对路径"));
             }
         }
@@ -454,6 +456,20 @@ mod tests {
             ca_file: None,
         };
         assert!(bad.validate().unwrap_err().message.contains("CA 证书"));
+    }
+
+    #[test]
+    fn native_certificate_and_key_paths_are_accepted() {
+        let path = std::env::temp_dir()
+            .join("证书 和密钥.pem")
+            .to_string_lossy()
+            .into_owned();
+        let ssl = SslSettings {
+            mode: SslMode::CustomCa,
+            ca_file: Some(path.clone()),
+        };
+        ssl.validate().unwrap();
+        SshAuth::PrivateKey { file: path }.validate().unwrap();
     }
 
     #[test]

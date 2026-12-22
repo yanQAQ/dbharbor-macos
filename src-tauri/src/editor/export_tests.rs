@@ -718,7 +718,7 @@ fn target_validation_blocks_control_chars_trailing_slash_and_sqlite_self_overwri
             .code,
         ErrorCode::Validation
     );
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let upper_wal = dir.path().join("LIVE.DB-WAL");
         assert_eq!(

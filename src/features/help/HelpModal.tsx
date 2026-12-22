@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useState } from "react";
 import { Database, Keyboard, ShieldCheck } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
@@ -14,24 +15,24 @@ interface ShortcutItem {
 }
 
 const GLOBAL_SHORTCUTS: readonly ShortcutItem[] = [
-  { keys: ["⌘", ","], descKey: "help.sc.settings" },
-  { keys: ["⌘", "B"], descKey: "help.sc.sidebar" },
-  { keys: ["⌘", "1…6"], descKey: "help.sc.views" },
-  { keys: ["⌘", "K / T"], descKey: "help.sc.quickOpen" },
-  { keys: ["⌘", "N"], descKey: "help.sc.newConn" },
-  { keys: ["⌘", "W"], descKey: "help.sc.closeTab" },
-  { keys: ["⌘", "R"], descKey: "help.sc.refresh" },
-  { keys: ["⌘", "L"], descKey: "help.sc.focusAi" },
+  { keys: shortcuts.keys(","), descKey: "help.sc.settings" },
+  { keys: shortcuts.keys("B"), descKey: "help.sc.sidebar" },
+  { keys: shortcuts.keys("1…6"), descKey: "help.sc.views" },
+  { keys: shortcuts.keys("K / T"), descKey: "help.sc.quickOpen" },
+  { keys: shortcuts.keys("N"), descKey: "help.sc.newConn" },
+  { keys: shortcuts.keys("W"), descKey: "help.sc.closeTab" },
+  { keys: shortcuts.keys("R"), descKey: "help.sc.refresh" },
+  { keys: shortcuts.keys("L"), descKey: "help.sc.focusAi" },
   { keys: ["?"], descKey: "help.sc.help" },
 ];
 
 const EDITOR_SHORTCUTS: readonly ShortcutItem[] = [
-  { keys: ["⌘", "⏎"], descKey: "help.sc.run" },
-  { keys: ["⇧", "⌘", "⏎"], descKey: "help.sc.runAll" },
-  { keys: ["⇧", "⌘", "F"], descKey: "help.sc.format" },
-  { keys: ["⌘", "E"], descKey: "help.sc.explain" },
-  { keys: ["⌘", "/"], descKey: "help.sc.comment" },
-  { keys: ["⇧", "⌘", "Z"], descKey: "help.sc.undo" },
+  { keys: shortcuts.keys("Enter"), descKey: "help.sc.run" },
+  { keys: shortcuts.keys("Enter", true), descKey: "help.sc.runAll" },
+  { keys: shortcuts.keys("F", true), descKey: "help.sc.format" },
+  { keys: shortcuts.keys("E"), descKey: "help.sc.explain" },
+  { keys: shortcuts.keys("/"), descKey: "help.sc.comment" },
+  { keys: shortcuts.keys("Z", true), descKey: "help.sc.undo" },
 ];
 
 interface SafetyLevelItem {
@@ -247,12 +248,21 @@ export function HelpModal() {
                   </div>
                 )}
               </div>
-              <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">
-                • {t("help.trouble.gatekeeper")}
-              </p>
-              <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">
-                • {t("help.trouble.keychain")}
-              </p>
+              {info?.os === "windows" && (
+                <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">
+                  • {t("help.trouble.windows")}
+                </p>
+              )}
+              {info?.os === "macos" && (
+                <>
+                  <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">
+                    • {t("help.trouble.gatekeeper")}
+                  </p>
+                  <p className="text-xs leading-5 text-neutral-600 dark:text-neutral-400">
+                    • {t("help.trouble.keychain")}
+                  </p>
+                </>
+              )}
             </div>
           </div>
         )}

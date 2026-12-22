@@ -5,14 +5,13 @@
 //! 1. **严格只读**：本模块只从数据库读取并导出到本地文件，绝不向数据库写入；因此只读与可写连接均可使用。
 //!    恢复备份不在这里代劳（外部命令行直接写库会绕过安全闸门），界面给出官方命令行恢复指引。
 //! 2. **凭据隔离**：密码绝不进入命令行参数（`argv`）、命令预览或报错信息。PostgreSQL 通过子进程环境变量
-//!    `PGPASSWORD` 传递；MySQL / MariaDB 通过本机临时目录内 `0700` 私有目录下的 `0600` 权限 `--defaults-file`
+//!    `PGPASSWORD` 传递；MySQL / MariaDB 在 Windows 上使用子进程的 `MYSQL_PWD`，在 Unix 上通过本机临时目录内 `0700` 私有目录下的 `0600` 权限 `--defaults-file`
 //!    （或同时含单双引号时退回 `--no-defaults` + `MYSQL_PWD`）传递并在结束时清零删除；子进程标准错误在返回前会再次脱敏密码原文。
-//! 3. **原子落盘与权限**：先写入与目标同目录的 `0700` 临时子目录，完成后按 `0600` 权限原子替换 / 硬链接到目标路径；
+//! 3. **原子落盘与权限**：在目标父目录下临时写入，再原子替换或硬链接到目标路径。Unix 使用 0700 目录和 0600 文件，Windows 继承目录权限；
 //!    失败或超时立即清理临时目录，不留半截文件；禁止覆盖源 SQLite 数据库文件自身及其 WAL/SHM/Journal 文件。
 //! 4. **零 shell 执行**：直接以参数数组启动可执行文件，绝不经过 `sh -c`；拒绝参数注入（如以 `-` 开头的库/表名）与非法路径。
 
 use std::{
-    ffi::OsStr,
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -32,6 +31,7 @@ use crate::{
         DbDriver, Dialect, ObjectKind,
     },
     error::{AppError, ErrorCode},
+    file_paths::{is_absolute_file_path, points_to_sqlite_source},
     vault::{ConnectionConfig, ConnectionService, ConnectionTarget},
 };
 
@@ -196,12 +196,20 @@ fn io_err(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::Io, message)
 }
 
-/// 常用 macOS / Linux 工具搜索目录（仅做只读 `stat`，绝不替用户安装）。
+/// PATH 和当前平台常用的工具目录（仅做只读 `stat`，绝不替用户安装）。
 fn search_directories() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(path_var) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path_var));
+        dirs.extend(std::env::split_paths(&path_var).filter(|dir| dir.is_absolute()));
     }
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        dirs.extend(windows_tool_dirs(&root));
+    }
+    #[cfg(unix)]
     for extra in [
         "/opt/homebrew/bin",
         "/opt/homebrew/opt/libpq/bin",
@@ -225,6 +233,37 @@ fn search_directories() -> Vec<PathBuf> {
     dirs
 }
 
+// 常见安装包将版本号放在目录名中。限制在 Program Files 下的已知产品目录。
+#[cfg(windows)]
+fn windows_tool_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![root.join("SQLite")];
+    for (parent, prefix) in [
+        (root.join("PostgreSQL"), ""),
+        (root.join("MySQL"), "MySQL Server "),
+        (root.to_owned(), "MariaDB "),
+    ] {
+        let Ok(entries) = fs::read_dir(parent) else {
+            continue;
+        };
+        let mut versions = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let version = name.to_str()?.strip_prefix(prefix)?;
+                let parts = version
+                    .split('.')
+                    .map(str::parse::<u32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                Some((parts, entry.path().join("bin")))
+            })
+            .collect::<Vec<_>>();
+        versions.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        dirs.extend(versions.into_iter().map(|(_, dir)| dir));
+    }
+    dirs
+}
+
 /// 判断路径指向的是否是可执行普通文件。
 pub(crate) fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
@@ -238,16 +277,23 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         meta.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        true
+        // 批处理脚本会经 cmd.exe 解释，备份只允许直接执行 .exe。
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(std::ffi::OsStr::new("exe")))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        false
     }
 }
 
 /// 在常用搜索目录里找给定可执行文件名。
 fn find_in_search_dirs(binary_name: &str) -> Option<PathBuf> {
+    let name = format!("{binary_name}{}", std::env::consts::EXE_SUFFIX);
     for dir in search_directories() {
-        let candidate = dir.join(binary_name);
+        let candidate = dir.join(&name);
         if is_executable_file(&candidate) {
             return Some(candidate);
         }
@@ -271,14 +317,20 @@ fn kill_child_tree(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-/// 在 Unix 上将子进程放入独立进程组，便于超时或出错时连带终止孙进程（纯 std 安全接口）。
-fn isolate_process_group(cmd: &mut Command) {
+/// Unix 使用独立进程组，Windows 避免探测和备份时弹出控制台。
+fn configure_child_process(cmd: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = cmd;
 }
 
@@ -287,7 +339,7 @@ fn isolate_process_group(cmd: &mut Command) {
 fn probe_version(path: &Path) -> Option<String> {
     let mut cmd = Command::new(path);
     clean_child_env(&mut cmd);
-    isolate_process_group(&mut cmd);
+    configure_child_process(&mut cmd);
     let mut child = cmd
         .arg("--version")
         .stdin(Stdio::null())
@@ -407,7 +459,7 @@ pub fn validate_binary_path(raw: &str) -> Result<PathBuf, AppError> {
         return Err(invalid("可执行文件路径不能包含换行或控制字符"));
     }
     let path = Path::new(trimmed);
-    if !path.is_absolute() {
+    if !is_absolute_file_path(path) {
         return Err(invalid("备份工具路径必须是绝对路径"));
     }
     if !path.exists() {
@@ -444,7 +496,7 @@ pub fn validate_output_path(
         return Err(invalid("保存位置是一个文件夹，请指定文件名"));
     }
     let path = Path::new(trimmed);
-    if !path.is_absolute() {
+    if !is_absolute_file_path(path) {
         return Err(invalid("备份文件保存位置必须是绝对路径"));
     }
     let Some(file_name) = path.file_name().filter(|n| !n.is_empty()) else {
@@ -484,44 +536,6 @@ pub fn validate_output_path(
     }
 
     Ok(path.to_path_buf())
-}
-
-fn same_fs_path(a: &str, b: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        a.eq_ignore_ascii_case(b)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        a == b
-    }
-}
-
-fn points_to_sqlite_source(dest: &Path, dest_parent: &Path, dest_name: &OsStr, src: &Path) -> bool {
-    let Ok(canon_src) = fs::canonicalize(src) else {
-        return same_fs_path(&dest.to_string_lossy(), &src.to_string_lossy());
-    };
-    let canon_dest = if dest.exists() {
-        fs::canonicalize(dest).ok()
-    } else {
-        fs::canonicalize(dest_parent)
-            .ok()
-            .map(|p| p.join(dest_name))
-    };
-    let Some(canon_dest) = canon_dest else {
-        return same_fs_path(&dest.to_string_lossy(), &src.to_string_lossy());
-    };
-    let src_str = canon_src.to_string_lossy();
-    let dst_str = canon_dest.to_string_lossy();
-    if same_fs_path(&dst_str, &src_str) {
-        return true;
-    }
-    for suffix in ["-wal", "-shm", "-journal"] {
-        if same_fs_path(&dst_str, &format!("{src_str}{suffix}")) {
-            return true;
-        }
-    }
-    false
 }
 
 /// 校验超时秒数。
@@ -757,6 +771,8 @@ fn ssl_mode_label(mode: SslMode) -> &'static str {
 
 fn install_hint_for(dialect: Dialect) -> Option<String> {
     match dialect {
+        Dialect::Postgres if cfg!(windows) => Some("未检测到 pg_dump.exe。请安装 PostgreSQL 命令行工具，将 bin 目录加入 PATH 或点「选择程序…」指定文件。".into()),
+        Dialect::Mysql if cfg!(windows) => Some("未检测到 mysqldump.exe 或 mariadb-dump.exe。请安装 MySQL 或 MariaDB 客户端，将 bin 目录加入 PATH 或点「选择程序…」指定文件。".into()),
         Dialect::Sqlite => None,
         Dialect::Postgres => Some(
             "未在系统 PATH 或常用 Homebrew 目录检测到 pg_dump。可使用 `brew install libpq`（安装后位于 /opt/homebrew/opt/libpq/bin/pg_dump）或安装 Postgres.app，再点「选择程序…」指定路径。"
@@ -1076,9 +1092,11 @@ pub(crate) fn build_backup_plan(
                 stdout_to_file: false,
                 needs_mysql_defaults_file: true,
                 command_preview: preview_args.join(" "),
-                secret_note:
+                secret_note: if cfg!(windows) {
+                    "数据库密码仅通过子进程环境变量 MYSQL_PWD 传递，不进入命令行参数、预览或日志。"
+                } else {
                     "数据库密码通过本机临时目录中的 0600 私有凭据文件（--defaults-file，隔离 ~/.my.cnf）或子进程环境变量传递，结束时立即清零删除，不进入命令行参数、预览或日志。"
-                        .to_string(),
+                }.to_string(),
                 warnings,
                 suggested_extension: ext.to_string(),
             })
@@ -1190,6 +1208,10 @@ impl TempWorkDir {
             return Err(invalid(
                 "数据库密码包含空字符（\\0），无法传递给外部备份工具",
             ));
+        }
+        // Windows 未设置 Unix 的 0600 权限，复用仅向子进程传递口令的分支，避免明文临时文件。
+        if cfg!(windows) {
+            return Ok(None);
         }
         let escaped = escape_mysql_option_value(password);
         let quoted = if !escaped.contains('"') {
@@ -1447,7 +1469,7 @@ fn run_cli_backup(
 ) -> Result<u64, AppError> {
     let mut cmd = Command::new(&plan.program);
     clean_child_env(&mut cmd);
-    isolate_process_group(&mut cmd);
+    configure_child_process(&mut cmd);
 
     let mut escaped_pw: Option<String> = None;
     if plan.needs_mysql_defaults_file {
@@ -1791,7 +1813,15 @@ pub async fn preview(
 
     let display_out = if req.output_path.trim().is_empty() {
         let base = active_db.as_deref().unwrap_or(&config.name);
-        format!("/path/to/{}", default_backup_file_name(base, ext))
+        let folder = if cfg!(windows) {
+            r"C:\Backups"
+        } else {
+            "/path/to"
+        };
+        Path::new(folder)
+            .join(default_backup_file_name(base, ext))
+            .to_string_lossy()
+            .into_owned()
     } else {
         req.output_path.trim().to_string()
     };
@@ -2230,6 +2260,32 @@ mod tests {
         assert!(validate_binary_path(&dir.path().to_string_lossy()).is_err());
         assert!(validate_timeout(Some(5)).is_err());
         assert!(validate_timeout(Some(9999)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_backups_use_native_executables_and_no_password_file() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in [
+            "PostgreSQL/9/bin",
+            "PostgreSQL/17/bin",
+            "MySQL/MySQL Server 8.4/bin",
+            "MariaDB 11.5/bin",
+        ] {
+            fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        let dirs = windows_tool_dirs(root.path());
+        assert_eq!(dirs[1], root.path().join("PostgreSQL/17/bin"));
+        assert_eq!(dirs.len(), 5);
+        let tool = dirs[1].join("pg_dump.EXE");
+        let script = dirs[1].join("pg_dump.cmd");
+        fs::write(&tool, []).unwrap();
+        fs::write(&script, []).unwrap();
+        assert!(validate_binary_path(tool.to_str().unwrap()).is_ok());
+        assert!(validate_binary_path(script.to_str().unwrap()).is_err());
+        let mut work = TempWorkDir::create_in(root.path()).unwrap();
+        assert!(work.write_mysql_defaults("sample").unwrap().is_none());
+        assert!(fs::read_dir(&work.dir).unwrap().next().is_none());
     }
 
     #[tokio::test]
@@ -2877,7 +2933,7 @@ esac
             ErrorCode::Validation
         );
         assert!(validate_output_path("/tmp/dir/", true, None).is_err());
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             let dir = tempfile::tempdir().unwrap();
             let live = dir.path().join("app.db");

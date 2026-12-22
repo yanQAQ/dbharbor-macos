@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { refreshSession } from "@/stores/workspace";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -109,7 +110,11 @@ export function HistoryView() {
             </option>
           ))}
         </Select>
-        <IconButton icon={RefreshCw} label="刷新记录（⌘R）" onClick={requestRefresh} />
+        <IconButton
+          icon={RefreshCw}
+          label={`刷新记录（${shortcuts.label("R")}）`}
+          onClick={requestRefresh}
+        />
       </header>
       <div className="min-h-0 flex-1">
         {panel === "history" ? (
@@ -604,7 +609,7 @@ function RecyclePanel({
         "success",
         report.undoable
           ? {
-              label: "撤销 ⇧⌘Z",
+              label: `撤销 ${shortcuts.label("Z", true)}`,
               onClick: () => void undoAndToast(entry.connectionId),
             }
           : undefined,

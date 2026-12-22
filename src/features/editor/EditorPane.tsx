@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import type { RawRows, SchemaEntry } from "@/lib/types";
@@ -134,22 +135,22 @@ function Shortcuts() {
   return (
     <p className="flex h-8 shrink-0 items-center gap-4 overflow-x-auto border-t border-neutral-200 bg-neutral-100/60 px-3 text-[11px] whitespace-nowrap text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900/40 dark:text-neutral-400">
       <span>
-        <Kbd>⌘⏎</Kbd> {t("help.sc.run")}
+        <Kbd>{shortcuts.label("Enter")}</Kbd> {t("help.sc.run")}
       </span>
       <span>
-        <Kbd>⇧⌘⏎</Kbd> {t("editor.all")}
+        <Kbd>{shortcuts.label("Enter", true)}</Kbd> {t("editor.all")}
       </span>
       <span>
-        <Kbd>⌘E</Kbd> EXPLAIN
+        <Kbd>{shortcuts.label("E")}</Kbd> EXPLAIN
       </span>
       <span>
-        <Kbd>⇧⌘F</Kbd> {t("editor.format")}
+        <Kbd>{shortcuts.label("F", true)}</Kbd> {t("editor.format")}
       </span>
       <span>
-        <Kbd>⌘/</Kbd> {t("editor.comment")}
+        <Kbd>{shortcuts.label("/")}</Kbd> {t("editor.comment")}
       </span>
       <span>
-        <Kbd>{t("editor.drag")}</Kbd> {t("editor.multi")}
+        <Kbd>{t("editor.drag", { alt: shortcuts.alt })}</Kbd> {t("editor.multi")}
       </span>
     </p>
   );

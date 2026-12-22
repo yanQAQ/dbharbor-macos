@@ -1,6 +1,6 @@
 <p align="center"><img width="90" alt="" src="src-tauri/icons/128x128.png"></p>
 <h1 align="center">DBHarbor</h1>
-<p align="center">An open-source database client for macOS. Join data across servers, review writes and recover eligible changes.</p>
+<p align="center">An open-source database client for macOS and Windows. Join data across servers, review writes and recover eligible changes.</p>
 <p align="center">
   <a href="README.md" lang="en">English</a> ·
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a> ·
@@ -25,9 +25,11 @@
 
 The [browser demo](https://yanqaq.github.io/dbharbor-macos/demo/) uses simulated data. Keep real credentials and business data out of it.
 
+On Windows 10/11 x64, [build from source](CONTRIBUTING.md#desktop-development) or download the `DBHarbor-windows-x64` artifact from a successful [Windows workflow](.github/workflows/windows.yml) run. Verify the source and commit before running the unsigned `*-setup.exe`. Windows updates are manual.
+
 On an Apple Silicon Mac running macOS 11 or later, download the [DMG](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/DBHarbor_1.2.0_aarch64.dmg) and [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/SHA256SUMS.txt) into the same folder. Run `shasum -a 256 -c SHA256SUMS.txt` there. If the checksum matches and you trust the source, open the DMG and drag DBHarbor to Applications. The build is ad hoc signed and has no Apple notarization. macOS may block it. See [installation and updates](docs/GUIDE.md#installation-and-updates).
 
-**Interface languages** include English, Simplified Chinese, Japanese, Spanish and French. Press `⌘,` and choose **Appearance & Language → Interface Language**. Navigation, the workspace, Quick Open, connection management, SQL editor controls and results, safety thresholds, storage, updates and help are translated. Some tools, write confirmations and backend messages still use Chinese.
+**Interface languages** include English, Simplified Chinese, Japanese, Spanish and French. Press `⌘,` on macOS or `Ctrl+,` on Windows and choose **Appearance & Language → Interface Language**. Navigation, the workspace, Quick Open, connection management, SQL editor controls and results, safety thresholds, storage, updates and help are translated. Some tools, write confirmations and backend messages still use Chinese.
 
 ## What you can do
 
@@ -50,11 +52,11 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-For the desktop app, install Xcode Command Line Tools and Rust 1.94.1 on macOS. Stop the preview and run `pnpm tauri dev`.
+For the desktop app, install Rust 1.94.1 and the [platform prerequisites](CONTRIBUTING.md#desktop-development). Stop the preview and run `pnpm tauri dev`. On Windows, `pnpm build:windows` creates an x64 NSIS installer.
 
 ## Contribute
 
-[Report a bug](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose), improve a [translation](CONTRIBUTING.md#translations) or send a pull request in your preferred language. Include the app version, macOS version, database type and steps to reproduce. Remove credentials, connection strings, private data and identifying details from screenshots and logs.
+[Report a bug](https://github.com/yanQAQ/dbharbor-macos/issues/new/choose), improve a [translation](CONTRIBUTING.md#translations) or send a pull request in your preferred language. Include the app version, operating system version, database type and steps to reproduce. Remove credentials, connection strings, private data and identifying details from screenshots and logs.
 
 [Development and testing](CONTRIBUTING.md) · [Chinese manual](docs/USER_MANUAL.md) · [Performance notes (中文)](docs/PERFORMANCE.md) · [Fonts and icons (中文)](scripts/fonts/README.md) · [LINUX DO](https://linux.do/)
 

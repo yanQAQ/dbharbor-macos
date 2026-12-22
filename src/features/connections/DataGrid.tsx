@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useScrollMemory } from "@/lib/useSessionQuery";
 import type { SessionCache } from "@/lib/sessionCache";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -759,7 +760,7 @@ function CellEditor({
           NULL
         </label>
         <span className="ml-auto text-[10px] text-neutral-400 dark:text-neutral-500">
-          {multiline ? "⌘↵" : "↵"} 提交 · Tab 移动 · Esc 取消
+          {multiline ? shortcuts.label("Enter") : "↵"} 提交 · Tab 移动 · Esc 取消
         </span>
       </div>
     </div>

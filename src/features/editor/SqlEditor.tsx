@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { sql } from "@codemirror/lang-sql";
@@ -337,7 +338,7 @@ export function SqlEditor({
     viewRef.current?.dispatch({
       effects: interfaceText.reconfigure([
         EditorView.contentAttributes.of({ spellcheck: "false", "aria-label": t("nav.editor") }),
-        placeholder(t("editor.placeholder")),
+        placeholder(t("editor.placeholder", { shortcut: shortcuts.label("Enter") })),
       ]),
     });
   }, [interfaceText, t]);

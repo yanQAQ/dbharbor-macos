@@ -42,7 +42,6 @@ function renderView(view: ViewId): ReactElement {
 }
 
 export function AppShell() {
-  useEffect(checkOnStartup, []);
   const view = useUiStore((state) => state.activeView);
   const helpOpen = useUiStore((state) => state.helpOpen);
   const formOpen = useConnectionFormStore((state) => state.isOpen);
@@ -59,7 +58,9 @@ export function AppShell() {
     let cancelled = false;
     ipc.getAppInfo().then(
       (info) => {
-        if (!cancelled) useUiStore.getState().setAppInfo(info);
+        if (cancelled) return;
+        useUiStore.getState().setAppInfo(info);
+        checkOnStartup(info);
       },
       (err: unknown) => {
         if (!cancelled) useUiStore.getState().setAppInfoError(errorMessage(err));
@@ -70,7 +71,7 @@ export function AppShell() {
     };
   }, []);
 
-  // 跟随系统主题时，响应 macOS 外观切换
+  // 跟随系统主题时，响应外观切换
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => applyTheme(useUiStore.getState().theme);

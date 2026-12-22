@@ -13,7 +13,6 @@ pub mod bulk;
 
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsStr,
     fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
@@ -25,6 +24,7 @@ use super::xlsx::{StreamingXlsx, MAX_XLSX_CELL_UTF16};
 use crate::{
     drivers::{guard::RowImage, CellKind, DbCell, Dialect, RawRows},
     error::{AppError, ErrorCode},
+    file_paths::{is_absolute_file_path, points_to_sqlite_source},
     vault::{ConnectionService, ConnectionTarget},
 };
 
@@ -526,46 +526,6 @@ fn string_literal(text: &str, dialect: Dialect) -> String {
 // 目标路径校验与原子安全写盘（0600 临时文件 + hard_link / rename）
 // ---------------------------------------------------------------------------
 
-fn same_fs_path(a: &str, b: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        a.eq_ignore_ascii_case(b)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        a == b
-    }
-}
-
-fn same_or_sidecar(dst_str: &str, src_str: &str) -> bool {
-    if same_fs_path(dst_str, src_str) {
-        return true;
-    }
-    for suffix in ["-wal", "-shm", "-journal"] {
-        if same_fs_path(dst_str, &format!("{src_str}{suffix}")) {
-            return true;
-        }
-    }
-    false
-}
-
-fn points_to_sqlite_source(dest: &Path, dest_parent: &Path, dest_name: &OsStr, src: &Path) -> bool {
-    let Ok(canon_src) = fs::canonicalize(src) else {
-        return same_or_sidecar(&dest.to_string_lossy(), &src.to_string_lossy());
-    };
-    let canon_dest = if dest.exists() {
-        fs::canonicalize(dest).ok()
-    } else {
-        fs::canonicalize(dest_parent)
-            .ok()
-            .map(|p| p.join(dest_name))
-    };
-    let Some(canon_dest) = canon_dest else {
-        return same_or_sidecar(&dest.to_string_lossy(), &src.to_string_lossy());
-    };
-    same_or_sidecar(&canon_dest.to_string_lossy(), &canon_src.to_string_lossy())
-}
-
 /// 校验目标位置：必须是绝对路径，所在目录必须存在，不能指向目录或特殊文件。
 /// 已有同名文件时要调用方明确说可以覆盖。
 #[cfg(test)]
@@ -586,7 +546,7 @@ pub fn check_target_with_source(
         return Err(invalid("保存位置不能包含换行或控制字符"));
     }
     let path = Path::new(trimmed);
-    if !path.is_absolute() {
+    if !is_absolute_file_path(path) {
         return Err(invalid("保存位置需要是绝对路径"));
     }
     // 尾部斜杠路径（如 `/tmp/dir/`）即使目录已存在也不是具体文件

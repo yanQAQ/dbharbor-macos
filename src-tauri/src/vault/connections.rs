@@ -294,12 +294,12 @@ impl ConnectionService {
                     Some(value) => self.secrets.set(&account, &value),
                     None => self.secrets.delete(&account),
                 };
-                // 恢复也失败的话只能如实报告：配置没存上，但钥匙串里的凭据已经不是原来的了
+                // 恢复也失败的话只能如实报告：配置没存上，但系统凭据库里的凭据已经不是原来的了
                 if let Err(cleanup) = restored {
                     return Err(AppError::new(
                         cleanup.code,
                         format!(
-                            "连接没有保存成功，而且钥匙串里的凭据没能恢复原样（{}）：请打开连接设置重新填写密码",
+                            "连接没有保存成功，而且系统凭据库里的凭据没能恢复原样（{}）：请打开连接设置重新填写密码",
                             cleanup.message
                         ),
                     ));
@@ -307,7 +307,7 @@ impl ConnectionService {
             }
             return Err(err);
         }
-        // 改了连接类型、去掉 SSH、换了认证方式之后，钥匙串里可能留着这条连接再也用不到的凭据
+        // 改了连接类型、去掉 SSH、换了认证方式之后，系统凭据库里可能留着这条连接再也用不到的凭据
         self.forget_unused_slots(&config)?;
         Ok(config)
     }
@@ -325,7 +325,7 @@ impl ConnectionService {
                     AppError::new(
                         err.code,
                         format!(
-                            "连接已保存，但钥匙串里不再使用的凭据没有清除：{}",
+                            "连接已保存，但系统凭据库里不再使用的凭据没有清除：{}",
                             err.message
                         ),
                     )
@@ -388,7 +388,7 @@ impl ConnectionService {
             self.secrets.delete(&slot.account(id)).map_err(|err| {
                 AppError::new(
                     err.code,
-                    format!("连接已删除，但钥匙串里的凭据没有清除：{}", err.message),
+                    format!("连接已删除，但系统凭据库里的凭据没有清除：{}", err.message),
                 )
             })?;
         }
@@ -397,7 +397,7 @@ impl ConnectionService {
 
     /// 按表单里的内容试着打开一次，不登记会话。
     ///
-    /// 编辑已有连接时，表单里留空的凭据沿用钥匙串里已保存的。
+    /// 编辑已有连接时，表单里留空的凭据沿用系统凭据库里已保存的。
     pub async fn test(
         &self,
         input: &ConnectionInput,
@@ -644,6 +644,10 @@ mod tests {
         }
     }
 
+    fn db_input(id: Option<&str>, dir: &Path, name: &str) -> ConnectionInput {
+        input(id, &dir.join(name).to_string_lossy())
+    }
+
     /// 建一个带一张两行数据的表的数据库文件，返回它的路径。
     fn seeded_db(dir: &Path) -> String {
         let path = dir.join("seed.db");
@@ -723,8 +727,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let first_run = service(dir.path(), Box::new(MemorySecrets::new()));
 
-        let first = first_run.save(input(None, "/tmp/a.db"), None).unwrap();
-        let second = first_run.save(input(None, "/tmp/b.db"), None).unwrap();
+        let first = first_run
+            .save(db_input(None, dir.path(), "a.db"), None)
+            .unwrap();
+        let second = first_run
+            .save(db_input(None, dir.path(), "b.db"), None)
+            .unwrap();
         assert!(!first.id.is_empty() && first.id != second.id);
         assert_eq!(first.name, "Demo");
         assert!(first.created_at > 0);
@@ -738,9 +746,11 @@ mod tests {
     async fn update_keeps_identity_and_rejects_unknown_ids() {
         let dir = tempfile::tempdir().unwrap();
         let service = service(dir.path(), Box::new(MemorySecrets::new()));
-        let created = service.save(input(None, "/tmp/a.db"), None).unwrap();
+        let created = service
+            .save(db_input(None, dir.path(), "a.db"), None)
+            .unwrap();
 
-        let mut edit = input(Some(&created.id), "/tmp/a.db");
+        let mut edit = db_input(Some(&created.id), dir.path(), "a.db");
         edit.name = "  改名  ".to_string();
         edit.favorite = true;
         edit.color = None;
@@ -753,7 +763,7 @@ mod tests {
 
         assert_eq!(
             service
-                .save(input(Some("nope"), "/tmp/a.db"), None)
+                .save(db_input(Some("nope"), dir.path(), "a.db"), None)
                 .unwrap_err()
                 .code,
             ErrorCode::NotFound
@@ -766,7 +776,7 @@ mod tests {
         let secrets = MemorySecrets::new();
         let service = service(dir.path(), Box::new(secrets.clone()));
 
-        let mut bad = input(None, "/tmp/a.db");
+        let mut bad = db_input(None, dir.path(), "a.db");
         bad.name = "  ".to_string();
         assert_eq!(
             service
@@ -810,7 +820,9 @@ mod tests {
         assert_eq!(secrets.stored().len(), 1);
 
         // SQLite 连接没有任何凭据：给它存密码没有意义，保存时顺手清掉
-        let sqlite = service.save(input(None, "/tmp/a.db"), None).unwrap();
+        let sqlite = service
+            .save(db_input(None, dir.path(), "a.db"), None)
+            .unwrap();
         assert!(!secrets
             .stored()
             .contains_key(&SecretSlot::Password.account(&sqlite.id)));
@@ -822,7 +834,7 @@ mod tests {
         let service = service(dir.path(), Box::new(FailingSecrets));
 
         let err = service
-            .save(input(None, "/tmp/a.db"), Some(password("pw")))
+            .save(db_input(None, dir.path(), "a.db"), Some(password("pw")))
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Keychain);
         assert!(service.list().unwrap().is_empty());
@@ -868,7 +880,7 @@ mod tests {
         );
     }
 
-    /// 钥匙串里现在有哪些账户（按名字排序，便于比较）。
+    /// 系统凭据库里现在有哪些账户（按名字排序，便于比较）。
     fn stored_accounts(secrets: &MemorySecrets) -> Vec<String> {
         let mut accounts: Vec<String> = secrets.stored().into_keys().collect();
         accounts.sort();
@@ -908,7 +920,10 @@ mod tests {
         };
         let mut ssh = hop(if key_auth {
             SshAuth::PrivateKey {
-                file: "/keys/id_ed25519".to_string(),
+                file: std::env::temp_dir()
+                    .join("id_ed25519")
+                    .to_string_lossy()
+                    .into_owned(),
             }
         } else {
             SshAuth::Password
@@ -965,7 +980,9 @@ mod tests {
         assert_eq!(stored_accounts(&secrets), expected(&[""]));
 
         // 改成 SQLite：数据库密码也不需要了
-        service.save(input(Some(id), "/tmp/a.db"), None).unwrap();
+        service
+            .save(db_input(Some(id), dir.path(), "a.db"), None)
+            .unwrap();
         assert!(secrets.stored().is_empty());
     }
 
@@ -975,7 +992,7 @@ mod tests {
         let secrets = MemorySecrets::new();
         let service = service(dir.path(), Box::new(secrets.clone()));
         let saved = service.save(tunneled(None, false, false), None).unwrap();
-        // 钥匙串里还留着以前用过的私钥口令（这里直接放进去模拟）
+        // 系统凭据库里还留着以前用过的私钥口令（这里直接放进去模拟）
         secrets
             .set(&SecretSlot::SshKeyPassphrase.account(&saved.id), "旧口令")
             .unwrap();
@@ -1033,7 +1050,7 @@ mod tests {
 
         assert_eq!(
             service
-                .test(&input(None, "/nonexistent/x.db"), None)
+                .test(&db_input(None, dir.path(), "missing.db"), None)
                 .await
                 .unwrap_err()
                 .code,
@@ -1048,7 +1065,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Database);
 
-        let mut unnamed = input(None, "/tmp/a.db");
+        let mut unnamed = db_input(None, dir.path(), "a.db");
         unnamed.name = String::new();
         assert_eq!(
             service.test(&unnamed, None).await.unwrap_err().code,
@@ -1095,7 +1112,7 @@ mod tests {
             .unwrap();
         service.connect(&saved.id).await.unwrap();
 
-        let mut broken = input(Some(&saved.id), "/nonexistent/x.db");
+        let mut broken = db_input(Some(&saved.id), dir.path(), "missing.db");
         broken.name = "Demo".to_string();
         service.save(broken, None).unwrap();
         assert_eq!(

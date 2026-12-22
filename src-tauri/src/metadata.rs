@@ -48,11 +48,16 @@ impl Catalog {
             .hash(&mut key);
         config.read_only.hash(&mut key);
         config.created_at.hash(&mut key);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let crate::vault::ConnectionTarget::Sqlite { path } = &config.target {
-            use std::os::unix::fs::MetadataExt;
             if let Ok(meta) = fs::metadata(path) {
-                (meta.dev(), meta.ino()).hash(&mut key);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    (meta.dev(), meta.ino()).hash(&mut key);
+                }
+                #[cfg(windows)]
+                meta.created().ok().hash(&mut key);
             }
         }
         Self {

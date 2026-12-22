@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useSyncExternalStore } from "react";
 import { Moon, PanelLeftClose, PanelLeftOpen, Search, Sun, Plus } from "@/components/ui/icons";
 import { IconButton } from "@/components/ui/IconButton";
@@ -22,7 +23,10 @@ export function TitleBar() {
       <div data-tauri-drag-region className="shell-title">
         <IconButton
           icon={compact ? PanelLeftOpen : PanelLeftClose}
-          label={translate(locale, compact ? "nav.expand" : "nav.collapse") + " (⌘B)"}
+          label={
+            translate(locale, compact ? "nav.expand" : "nav.collapse") +
+            ` (${shortcuts.label("B")})`
+          }
           aria-expanded={!compact}
           onClick={toggleSidebar}
         />
@@ -33,7 +37,7 @@ export function TitleBar() {
       <button type="button" className="command-trigger" onClick={() => setPickerOpen(true)}>
         <Search size={15} />
         <span className="truncate">{translate(locale, "nav.search")}</span>
-        <kbd>⌘ K</kbd>
+        <kbd>{shortcuts.label("K")}</kbd>
       </button>
       <div className="shell-actions" data-tauri-drag-region>
         <IconButton
@@ -43,7 +47,7 @@ export function TitleBar() {
         />
         <IconButton
           icon={Plus}
-          label={translate(locale, "nav.new") + " (⌘N)"}
+          label={translate(locale, "nav.new") + ` (${shortcuts.label("N")})`}
           className="create-trigger"
           onClick={() => useConnectionFormStore.getState().openNew()}
         />

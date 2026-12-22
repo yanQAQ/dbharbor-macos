@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { refreshAfterWrite } from "@/stores/workspace";
 import { useEffect, useState } from "react";
 import { LoaderCircle, ShieldAlert } from "@/components/ui/icons";
@@ -159,7 +160,9 @@ export function ConfirmCard({
             {isRedis ? "逻辑库" : "数据库"}：{proposal.databaseName || "—"}
           </span>
           {proposal.undoable && (
-            <span className="text-green-700 dark:text-green-400">执行后可以撤销（⇧⌘Z）</span>
+            <span className="text-green-700 dark:text-green-400">
+              执行后可以撤销（{shortcuts.label("Z", true)}）
+            </span>
           )}
         </div>
 

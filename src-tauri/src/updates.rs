@@ -136,7 +136,16 @@ pub async fn install_update(
 
 #[tauri::command]
 pub async fn open_releases() -> Result<(), &'static str> {
-    std::process::Command::new("/usr/bin/open")
+    #[cfg(windows)]
+    let opener = std::path::PathBuf::from(
+        std::env::var_os("SystemRoot").ok_or("无法定位 Windows 系统目录")?,
+    )
+    .join("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener)
         .arg(format!("{RELEASES}/latest"))
         .spawn()
         .map(|_| ())

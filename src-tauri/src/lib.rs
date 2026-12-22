@@ -14,6 +14,7 @@ mod drivers;
 mod editor;
 mod er;
 mod error;
+mod file_paths;
 mod generate;
 mod import;
 mod jobs;

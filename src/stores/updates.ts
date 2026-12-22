@@ -1,3 +1,4 @@
+import type { AppInfo } from "@/lib/types";
 import { currentTranslation } from "@/lib/useTranslate";
 import { Channel } from "@tauri-apps/api/core";
 import { create } from "zustand";
@@ -75,7 +76,12 @@ export const useUpdates = create<Updates>()((set, get) => ({
   },
 }));
 
-export function checkOnStartup() {
+export function canUpdateInApp(info: AppInfo | null): boolean {
+  return info?.os === "macos" && info.arch === "aarch64";
+}
+
+export function checkOnStartup(info: AppInfo) {
+  if (!canUpdateInApp(info)) return;
   const { startup, phase, check } = useUpdates.getState();
   if (startup && phase === "idle") void check();
 }

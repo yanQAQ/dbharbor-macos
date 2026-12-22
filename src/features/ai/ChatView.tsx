@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowUpRight,
@@ -611,7 +612,9 @@ export function ChatView() {
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={current ? "输入问题或粘贴 SQL…（⇧ ↵ 换行）" : "先选择一条连接"}
+                placeholder={
+                  current ? `输入问题或粘贴 SQL…（${shortcuts.shiftEnter} 换行）` : "先选择一条连接"
+                }
                 rows={Math.min(8, Math.max(2, draft.split("\n").length + 1))}
                 disabled={!current}
                 data-chat-input

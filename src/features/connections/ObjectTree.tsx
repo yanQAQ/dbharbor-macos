@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -181,7 +182,11 @@ export function ObjectTree({ tab }: { tab: WorkspaceTab }) {
               data-backup-open
             />
           )}
-          <IconButton icon={RefreshCw} label={t("tree.refresh")} onClick={requestRefresh} />
+          <IconButton
+            icon={RefreshCw}
+            label={t("tree.refresh", { shortcut: shortcuts.label("R") })}
+            onClick={requestRefresh}
+          />
         </div>
       </div>
 

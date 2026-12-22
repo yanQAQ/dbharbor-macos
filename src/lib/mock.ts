@@ -2374,7 +2374,7 @@ export function createMockApi(): IpcApi {
       protections: reason
         ? ["浏览器预览不留快照文件：在应用里，执行前会先留下整表快照"]
         : [
-            "逐行留底：记下每一行的原值，执行后可以用 ⇧⌘Z 撤销",
+            "逐行留底：记下每一行的原值，执行后可以撤销",
             ...(statements.some((statement) => statement.kind === "delete")
               ? ["被删除的行进回收站"]
               : []),

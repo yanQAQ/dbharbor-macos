@@ -8,7 +8,7 @@
 @theme {
   --font-sans:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
-    "Helvetica Neue", sans-serif;
+    "Helvetica Neue", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
   --color-brand: #d54a14;
   --color-brand-hover: #bd3c0c;

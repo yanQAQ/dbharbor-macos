@@ -2,13 +2,21 @@
 
 [English guide](GUIDE.md) · [中文项目首页](../README.zh-CN.md) · [贡献指南](../CONTRIBUTING.md)
 
-DBHarbor 是面向 macOS 的专业数据库管理工具，提供原生流畅体验、6 类主流数据源统一管理、自带渠道（BYOK）的 AI 助手，以及覆盖全部写操作的安全闸门与数据恢复体系。
+DBHarbor 是面向 macOS 和 Windows 的专业数据库管理工具，提供原生流畅体验、6 类主流数据源统一管理、自带渠道（BYOK）的 AI 助手，以及覆盖全部写操作的安全闸门与数据恢复体系。
 
 ---
 
-## 1. 安装与首次启动（macOS）
+## 1. 安装与首次启动
 
-### 1.1 系统要求
+### Windows 10/11 x64
+
+按照[构建说明](../README.zh-CN.md#从源码运行)生成安装包，或从可信的 Windows 工作流产物中解压安装包。运行 `*-setup.exe`，按提示安装到当前用户。若缺少 WebView2，安装程序会联网下载。升级前请保存工作、退出并运行新版安装包。下文的 DMG 和应用内更新仅适用于 Mac。
+
+Windows 上将本手册的 `⌘` 换成 `Ctrl`，`⇧` 换成 `Shift`，`⌥` 换成 `Alt`，`⏎` 换成 `Enter`。例如按 `Ctrl+Enter` 执行当前 SQL，按 `Ctrl+Shift+Enter` 执行全部语句。
+
+外部备份会在 PATH 和 Program Files 下的常见安装目录中查找 `pg_dump.exe`、`mysqldump.exe`、`mariadb-dump.exe` 或 `sqlite3.exe`。也可以用「选择程序」指定文件。SQLite 内置热备不需要另装工具。
+
+### 1.1 macOS 系统要求
 
 - 本次提供 Apple Silicon（M 系列）安装包，应用声明最低版本为 macOS 11。Intel Mac 需自行构建。
 
@@ -54,7 +62,7 @@ Apple Silicon 版可点击「下载并安装」。客户端只接受对应版本
 
 ### 创建连接
 
-按 `⌘N` 或点击「新建连接」打开连接表单。所有数据库密码、SSH 密码与私钥口令仅保存在 macOS 登录钥匙串（服务名 `DBHarbor`），绝不写入明文配置文件或日志。
+按 `⌘N` 或点击「新建连接」打开连接表单。所有数据库密码、SSH 密码与私钥口令仅保存在 macOS 登录钥匙串或 Windows 凭据管理器（服务名 `DBHarbor`），绝不写入明文配置文件或日志。
 
 | 数据源              | 默认端口 | 传输安全                         | 核心能力                                                                                                   |
 | ------------------- | -------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -181,7 +189,7 @@ SELECT id, name FROM customers ORDER BY id;
 ### 6.1 配置自定义渠道（设置 → AI 渠道）
 
 - 支持 5 类协议：**OpenAI Chat Completions**、**OpenAI Responses**、**Anthropic Messages**、**Google Gemini**、**Ollama**，内置常用服务商预设模板。
-- API Key 与自定义请求头仅存 macOS 钥匙串；支持仅 HTTPS 限制、代理配置、自定义系统提示词以及每日 Token / 费用预算上限。
+- API Key 与自定义请求头仅存 macOS 钥匙串或 Windows 凭据管理器；支持仅 HTTPS 限制、代理配置、自定义系统提示词以及每日 Token / 费用预算上限。
 
 ### 6.2 对话工具与隐私边界
 
@@ -231,4 +239,4 @@ SELECT id, name FROM customers ORDER BY id;
 3. **开发版重编译后频繁弹出钥匙串授权？**
    开发版未做稳定签名，每次编译系统视为新二进制；正式签名打包（`scripts/release-macos.sh`）后不会再重复弹窗。
 4. **本地数据与日志在哪？**
-   `~/Library/Application Support/com.yanqaq.dbharbor/`（可在「设置 → 关于」或帮助面板中查看实时路径）。
+   macOS 为 `~/Library/Application Support/com.yanqaq.dbharbor/`，Windows 为 `%APPDATA%\com.yanqaq.dbharbor`（可在「设置 → 关于」或帮助面板中查看实时路径）。

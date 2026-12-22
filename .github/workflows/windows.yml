@@ -1,0 +1,90 @@
+name: Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["website/**", "docs/**", "*.md", ".github/workflows/pages.yml"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 · ${{ matrix.task }}
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [test, installer]
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.94.1
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.task }}
+
+      - run: pnpm install --frozen-lockfile
+      - if: matrix.task == 'test'
+        run: pnpm build
+      - name: Run Windows tests
+        if: matrix.task == 'test'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Test Windows Credential Manager with a disposable entry
+        if: matrix.task == 'test'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib vault::secrets::tests::keychain_round_trip -- --ignored --exact
+
+      - name: Build NSIS installer
+        if: matrix.task == 'installer'
+        run: pnpm build:windows
+      - name: Install and launch DBHarbor
+        if: matrix.task == 'installer'
+        timeout-minutes: 5
+        run: |
+          $installer = Get-Item src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          $dir = Join-Path $env:RUNNER_TEMP 'DBHarbor'
+          $setup = Start-Process $installer.FullName -ArgumentList "/S /D=$dir" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "NSIS exited with $($setup.ExitCode)" }
+          $app = Start-Process (Join-Path $dir 'dbharbor.exe') -PassThru
+          try {
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "DBHarbor exited with $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and $app.Responding) {
+                $webview = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'msedgewebview2.exe'"
+                if ($webview) {
+                  Write-Host "DBHarbor opened a responsive window with WebView2."
+                  return
+                }
+              }
+            }
+            throw 'DBHarbor did not open a responsive WebView2 window'
+          } finally {
+            if (!$app.HasExited) { $app.Kill($true) }
+          }
+      - uses: actions/upload-artifact@v4
+        if: matrix.task == 'installer'
+        with:
+          name: DBHarbor-windows-x64
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

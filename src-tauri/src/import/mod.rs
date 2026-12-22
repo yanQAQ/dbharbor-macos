@@ -205,11 +205,15 @@ fn open_file(path: &str) -> Result<(PathBuf, BufReader<File>, u64), AppError> {
         return Err(invalid("请选择要导入的文件"));
     }
     let path = Path::new(path);
-    if !path.is_absolute() {
+    if !crate::file_paths::is_absolute_file_path(path) {
         return Err(invalid("要导入的文件需要用绝对路径"));
     }
     let file = open_without_waiting(path).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => invalid("所选的文件已经不在了，请重新选择"),
+        // Windows 打开文件夹时会直接返回 AccessDenied，不能等到读取句柄元数据时再判断。
+        std::io::ErrorKind::PermissionDenied if path.is_dir() => {
+            invalid("所选的不是普通文件，不能导入")
+        }
         std::io::ErrorKind::PermissionDenied => invalid("没有权限读取所选的文件"),
         _ => AppError::new(ErrorCode::Io, format!("读不了所选的文件：{err}")),
     })?;

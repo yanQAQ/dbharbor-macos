@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useState, type ReactNode } from "react";
 import {
@@ -111,7 +112,7 @@ export function ConnectionList() {
           <Button variant="primary" onClick={() => openNew()}>
             <Plus className="h-4 w-4" aria-hidden />
             {t("nav.new")}
-            <span className="ml-0.5 text-[11px] opacity-70">⌘N</span>
+            <span className="ml-0.5 text-[11px] opacity-70">{shortcuts.label("N")}</span>
           </Button>
         </header>
 

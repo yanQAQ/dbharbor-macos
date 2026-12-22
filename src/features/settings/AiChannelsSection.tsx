@@ -118,7 +118,7 @@ function UsagePanel({ provider }: { provider: ProviderView }) {
 
 /**
  * 设置页的"AI 渠道"：渠道的列表与增删改、默认渠道、用量。
- * 密钥不在这里出现——表单里的 API Key 直接进钥匙串，列表只显示"有没有"。
+ * 密钥不在这里出现——表单里的 API Key 直接进系统凭据库，列表只显示"有没有"。
  */
 export function AiChannelsSection() {
   const providers = useLoader(() => ipc.listProviders(), "providers");
@@ -152,7 +152,7 @@ export function AiChannelsSection() {
           </h2>
           <p className="mt-0.5 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
             AI 助手通过这里配置的渠道调用模型。API Key
-            只存进系统钥匙串；请求只发往各渠道自己填的地址。
+            只存进系统凭据库；请求只发往各渠道自己填的地址。
           </p>
         </div>
         <Button
@@ -210,7 +210,7 @@ export function AiChannelsSection() {
                   {provider.hasApiKey ? (
                     <span
                       className="inline-flex shrink-0 items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400"
-                      title="API Key 已存进钥匙串"
+                      title="API Key 已存进系统凭据库"
                     >
                       <KeyRound className="h-3.5 w-3.5" aria-hidden />
                       已存密钥
@@ -301,7 +301,7 @@ export function AiChannelsSection() {
           title="删除渠道"
           description={
             <>
-              删除「{deleting.name}」会一并清掉钥匙串里的 API Key 和自定义请求头，无法撤销。
+              删除「{deleting.name}」会一并清掉系统凭据库里的 API Key 和自定义请求头，无法撤销。
               用量记录会保留一段时间，不影响别的渠道。
             </>
           }

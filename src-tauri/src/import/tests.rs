@@ -475,16 +475,19 @@ fn paths_are_checked_before_anything_is_read() {
     ));
     assert_eq!(code, ErrorCode::Validation);
     assert!(message.contains("不是普通文件"), "{message}");
-    let (code, _) = err(ImportFile::open("/dev/zero", None, &options));
-    assert_eq!(code, ErrorCode::Validation);
+    #[cfg(unix)]
+    {
+        let (code, _) = err(ImportFile::open("/dev/zero", None, &options));
+        assert_eq!(code, ErrorCode::Validation);
 
-    // 文件名里的空格是文件名的一部分：不替人去掉首尾的空白（末尾带空格的文件名照样打得开）
-    let spaced = dir.path().join("名字末尾有空格 ");
-    std::fs::write(&spaced, "a\n1\n").unwrap();
-    assert_eq!(
-        open(spaced.to_str().unwrap(), &options).name(),
-        "名字末尾有空格 "
-    );
+        // 文件名里的空格是文件名的一部分：不替人去掉首尾的空白（末尾带空格的文件名照样打得开）
+        let spaced = dir.path().join("名字末尾有空格 ");
+        std::fs::write(&spaced, "a\n1\n").unwrap();
+        assert_eq!(
+            open(spaced.to_str().unwrap(), &options).name(),
+            "名字末尾有空格 "
+        );
+    }
     // 只有空白的路径等于没选
     let (code, message) = err(ImportFile::open("   ", None, &options));
     assert_eq!(

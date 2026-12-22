@@ -11,6 +11,19 @@ const server = await createServer({
 try {
   const { locales, localeCodes, translate, detectLocale, readLocale, writeLocale, applyLocale } =
     await server.ssrLoadModule("/src/lib/i18n.ts");
+  const { platformShortcuts } = await server.ssrLoadModule("/src/lib/platform.ts");
+  const windows = platformShortcuts(false);
+  const mac = platformShortcuts(true);
+  const ctrl = { ctrlKey: true, metaKey: false, altKey: false };
+  const cmd = { ctrlKey: false, metaKey: true, altKey: false };
+  assert.ok(windows.matches(ctrl) && !windows.matches(cmd));
+  assert.ok(mac.matches(cmd) && !mac.matches(ctrl));
+  assert.ok(!windows.matches({ ...ctrl, altKey: true })); // AltGr
+  assert.ok(!windows.matches({ ...ctrl, metaKey: true }));
+  assert.equal(windows.label("Enter", true), "Ctrl+Shift+Enter");
+  assert.equal(mac.label("Enter", true), "⇧⌘⏎");
+  assert.equal(windows.label(","), "Ctrl+,");
+  assert.deepEqual(windows.keys("W"), ["Ctrl", "W"]);
   const files = (await readdir("src/locales")).filter((name) => name.endsWith(".json"));
   assert.deepEqual(files.sort(), localeCodes.map((code) => code + ".json").sort());
   const reference = locales["en-US"].messages;
@@ -30,6 +43,11 @@ try {
       assert.ok(typeof value === "string" && value.trim(), `Empty message at ${where}`);
       assert.deepEqual(placeholders(value), placeholders(reference[key]), where);
       assert.equal(translate(code, key), value, where);
+    }
+    for (const keys of [windows, mac]) {
+      const shortcut = keys.label("Enter");
+      assert.ok(translate(code, "editor.placeholder", { shortcut }).includes(shortcut));
+      assert.ok(translate(code, "editor.drag", { alt: keys.alt }).includes(keys.alt));
     }
     const name = "test $& {name}";
     assert.ok(translate(code, "connections.deleteTitle", { name }).includes(name));

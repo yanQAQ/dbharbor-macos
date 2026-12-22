@@ -16,6 +16,6 @@ about: Report a reproducible issue in your preferred language.
 ## Environment
 
 - DBHarbor version or commit
-- Desktop (macOS version and chip) or browser preview (browser and version)
+- Desktop (operating system, version and CPU architecture) or browser preview (browser and version)
 - Database engine and version, if relevant
 - Interface language

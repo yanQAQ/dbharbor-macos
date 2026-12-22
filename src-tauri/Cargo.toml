@@ -1,14 +1,15 @@
 [package]
 name = "dbharbor"
 version = "1.2.0"
-description = "DBHarbor — Mac 专业数据库管理工具，内置可配置 AI 助手与数据安全闸门"
+description = "DBHarbor — macOS 和 Windows 数据库管理工具，内置可配置 AI 助手与数据安全闸门"
 authors = ["yanQAQ"]
 license = "MIT"
 edition = "2021"
 
 [lib]
 name = "dbharbor_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 桌面入口只链接 Rust 库。额外生成 cdylib 会在 Windows 交叉链接时触发 DLL 导出符号上限。
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
@@ -80,10 +81,12 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # 每日预算按本地日期结算（标准库里拿不到本地时区）
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# 数据库密码等凭据只存 macOS 钥匙串。只在 macOS 上链接原生密钥库：
-# CI 跑在 Ubuntu 上，那里没有可用的用户密钥库，由 vault::secrets 里的进程内实现顶替。
+# 生产环境只使用原生凭据库，其他平台拒绝存取，测试可注入内存实现。
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 
 # 导入时打开用户选的文件不停等（O_NONBLOCK）：先查再打开的话，中间被换成管道就会卡在打开上。只取这一个常量，
 # 不调用任何函数。标准库没有给出这个标志的可移植写法。

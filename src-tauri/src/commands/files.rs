@@ -186,6 +186,14 @@ pub async fn pick_backup_binary(
         None => "选择备份工具可执行文件".to_string(),
     };
     let mut dialog = app.dialog().file().set_title(&title);
+    #[cfg(windows)]
+    {
+        dialog = dialog.add_filter("可执行文件", &["exe"]);
+        if let Some(root) = std::env::var_os("ProgramFiles") {
+            dialog = dialog.set_directory(PathBuf::from(root));
+        }
+    }
+    #[cfg(unix)]
     for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
         let candidate = PathBuf::from(dir);
         if candidate.is_dir() {

@@ -1,3 +1,4 @@
+import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useCallback, useRef, useState } from "react";
 import { ListFilter, LockKeyhole, Plus, X } from "@/components/ui/icons";
@@ -152,7 +153,12 @@ function TabBar({ tabs, connections, activeId, onActivate, onClose, onAdd }: Tab
           />
         ))}
       </div>
-      <IconButton icon={Plus} label={t("tab.openMore")} onClick={onAdd} className="mb-0.5" />
+      <IconButton
+        icon={Plus}
+        label={t("tab.openMore", { shortcut: shortcuts.label("T") })}
+        onClick={onAdd}
+        className="mb-0.5"
+      />
       {active && (
         <div className="ml-auto flex shrink-0 items-center gap-2 pb-1.5 pr-1 text-[11px] text-neutral-500 dark:text-neutral-400">
           <span className="tabular-nums">{active.engine}</span>

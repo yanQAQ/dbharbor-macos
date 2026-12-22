@@ -411,7 +411,8 @@ fn the_target_is_validated() {
         .unwrap_err()
         .message
         .contains("文件夹"));
-    assert!(check_target("/no/such/dir/anywhere/result.csv", true)
+    let missing = dir.path().join("missing").join("result.csv");
+    assert!(check_target(missing.to_str().unwrap(), true)
         .unwrap_err()
         .message
         .contains("不存在"));

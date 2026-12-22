@@ -145,8 +145,13 @@ pub async fn open_releases() -> Result<(), &'static str> {
     let opener = "/usr/bin/open";
     #[cfg(not(any(target_os = "macos", windows)))]
     let opener = "xdg-open";
-    std::process::Command::new(opener)
-        .arg(format!("{RELEASES}/latest"))
+    // GitHub 的 /latest 只显示正式版，Windows 预览包在完整发布列表中。
+    let mut command = std::process::Command::new(opener);
+    #[cfg(windows)]
+    command.arg(RELEASES);
+    #[cfg(not(windows))]
+    command.arg(format!("{RELEASES}/latest"));
+    command
         .spawn()
         .map(|_| ())
         .map_err(|_| "无法打开 GitHub 发布页")

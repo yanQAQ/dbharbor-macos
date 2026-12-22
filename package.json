@@ -18,9 +18,10 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "mock:parity": "node scripts/check-mock-parity.mjs",
+    "chat:check": "node scripts/check-chat.mjs",
     "cache:check": "node scripts/check-session-cache.mjs",
     "i18n:check": "node scripts/check-i18n.mjs",
-    "check": "pnpm i18n:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm mock:parity && pnpm cache:check",
+    "check": "pnpm i18n:check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm mock:parity && pnpm cache:check && pnpm chat:check",
     "tauri": "tauri",
     "build:windows": "tauri build --target x86_64-pc-windows-msvc --bundles nsis",
     "icon": "bash scripts/gen-icon.sh"

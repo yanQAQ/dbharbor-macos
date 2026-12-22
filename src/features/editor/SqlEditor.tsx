@@ -1,7 +1,6 @@
 import { shortcuts } from "@/lib/platform";
 import { useTranslate } from "@/lib/useTranslate";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { sql } from "@codemirror/lang-sql";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import {
   Compartment,
@@ -16,19 +15,14 @@ import {
 import { Decoration, EditorView, keymap, placeholder, type DecorationSet } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { tags } from "@lezer/highlight";
-import { format as formatSql } from "sql-formatter";
+import { formatDialect, mysql, postgresql, sqlite, transactsql } from "sql-formatter";
 import type { SchemaEntry, SqlPart } from "@/lib/types";
 import { toast } from "@/stores/toast";
-import {
-  columnsSource,
-  completionSchema,
-  dialectFor,
-  formatLanguage,
-  isWrite,
-  statementAt,
-  type RunKind,
-  type SqlDialectName,
-} from "./shared";
+import { languageExtension } from "./language";
+import { isWrite, statementAt, type RunKind, type SqlDialectName } from "./shared";
+
+// 仅打包编辑器实际使用的四种方言。MariaDB 使用 MySQL，tsql 对应 transactsql。
+const formatters = { sqlite, mysql, postgres: postgresql, mssql: transactsql };
 
 export interface SqlEditorHandle {
   /** 把整段文本格式化（⇧⌘F）。格式化不了时提示原因，文本不动。 */
@@ -204,26 +198,6 @@ const baseExtensions: Extension = [
   marksField,
 ];
 
-/** 把补全用的结构交给语言包；取不到结构时只补关键字。 */
-function languageExtension(
-  dialect: SqlDialectName,
-  schema: SchemaEntry[] | null,
-  defaultSchema: string | null,
-): Extension {
-  // 这个函数每来一次事务都会被叫一次：补全来源必须在这里面只建一次，每次都新建的话
-  // CodeMirror 会把上一回的结果当成别的来源的丢掉
-  const columns = columnsSource(schema ?? []);
-  return [
-    sql({
-      dialect: dialectFor(dialect),
-      schema: schema ? completionSchema(schema) : undefined,
-      defaultSchema: defaultSchema ?? undefined,
-    }),
-    // 语言包之外再补一层：这一句里提到的表的列名，写在表名前面也能补
-    EditorState.languageData.of(() => [{ autocomplete: columns }]),
-  ];
-}
-
 /** SQL 编辑器（CodeMirror 6）。一个标签一个实例；回调走 ref，实例只在挂载时建一次。 */
 export function SqlEditor({
   ref,
@@ -257,8 +231,8 @@ export function SqlEditor({
     if (!view) return;
     const doc = view.state.doc.toString();
     try {
-      const formatted = formatSql(doc, {
-        language: formatLanguage(dialect),
+      const formatted = formatDialect(doc, {
+        dialect: formatters[dialect],
         keywordCase: "preserve",
       });
       if (formatted === doc) return;

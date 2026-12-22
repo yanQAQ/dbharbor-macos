@@ -344,6 +344,8 @@ const realApi = {
     channel.onmessage = onEvent;
     return invoke<ChatTurnOutcome>("chat_send", { input, onEvent: channel });
   },
+  chatTakeInterrupted: () =>
+    invoke<{ connectionId: string; conversationId: string } | null>("chat_take_interrupted"),
   /** 把用户在确认卡片上的决定告诉对话循环。提议已经不在等待时报错。 */
   chatDecide: (turnId: string, decision: ProposalDecision) =>
     invoke<void>("chat_decide", { turnId, decision }),
@@ -353,8 +355,8 @@ const realApi = {
     invoke<ConversationSummary[]>("chat_conversations", { connectionId }),
   chatSearch: (connectionId: string | null, query: string) =>
     invoke<ConversationSummary[]>("chat_search", { connectionId, query }),
-  chatMessages: (conversationId: string) =>
-    invoke<StoredMessage[]>("chat_messages", { conversationId }),
+  chatMessages: (conversationId: string, limit?: number, beforeId?: number) =>
+    invoke<StoredMessage[]>("chat_messages", { conversationId, limit, beforeId }),
   chatDeleteConversation: (conversationId: string) =>
     invoke<void>("chat_delete_conversation", { conversationId }),
   /** 这条连接上能勾选的库 / 表（按库 / 模式分组）。只看结构。 */

@@ -32,7 +32,63 @@ mod vault;
 pub fn run() {
     use tauri::Manager;
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = {
+        use std::{
+            sync::Mutex,
+            time::{Duration, Instant},
+        };
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+        let last_reload = Mutex::new(None::<Instant>);
+        builder.on_web_content_process_terminate(move |webview| {
+            if let Some(state) = webview.try_state::<state::AppState>() {
+                state.chat().interrupt_for_reload();
+            }
+            // 注册回调后由应用负责重载。短时间内再次退出时交给用户决定，避免循环。
+            let repeated = last_reload
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .replace(Instant::now())
+                .is_some_and(|last| last.elapsed() < Duration::from_secs(60));
+            let view = webview.clone();
+            let reload = move || {
+                if view.reload().is_err() {
+                    view.dialog()
+                        .message("窗口恢复失败，请重新打开 DBHarbor。")
+                        .show(|_| {});
+                }
+            };
+            if repeated {
+                webview
+                    .dialog()
+                    .message("窗口内容进程连续退出。请检查系统可用内存，再重新加载窗口。")
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "重新加载".into(),
+                        "取消".into(),
+                    ))
+                    .show(move |retry| {
+                        if retry {
+                            reload();
+                        }
+                    });
+            } else {
+                reload();
+            }
+        })
+    };
+    builder
+        // 普通刷新也会丢失旧页面的 Channel，不能留下无人能确认的写提议。
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                if let Some(state) = webview.try_state::<state::AppState>() {
+                    state.chat().interrupt_for_reload();
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::PendingUpdate::default())
@@ -89,6 +145,7 @@ pub fn run() {
             commands::ai::provider_stream,
             commands::ai::provider_usage,
             commands::chat::chat_send,
+            commands::chat::chat_take_interrupted,
             commands::chat::chat_decide,
             commands::chat::chat_cancel,
             commands::chat::chat_conversations,

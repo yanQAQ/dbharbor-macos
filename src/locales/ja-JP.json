@@ -20,6 +20,8 @@
   "status.enginePreviewTitle": "デスクトップ版では Rust エンジンに接続します",
   "status.engineReady": "ローカルエンジン接続済み",
   "status.dataDir": "データフォルダー：",
+  "status.chatRunning": "AI が応答中",
+  "status.chatConfirm": "AI の書き込み確認待ち",
   "status.pendingSuffix": "件の未確定の変更",
   "status.pendingTitle": "未確定の編集があります。クリックして接続に戻ります",
   "status.help": "ヘルプ",

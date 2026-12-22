@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // 通过 Vite 直接加载应用中的缓存和工作区，不启动 WebView 或数据库。
 import assert from "node:assert/strict";
+import { CompletionContext } from "@codemirror/autocomplete";
+import { EditorState } from "@codemirror/state";
 import { createServer } from "vite";
 
 const server = await createServer({
@@ -163,7 +165,43 @@ try {
   assert.equal(reconnected.cache.diagrams.peek("graph"), undefined);
   await workspace.getState().closeTab("b");
   assert.equal(workspace.getState().tabs.length, 1);
-  console.log("会话缓存、请求合并、过期、取消、写入失效和重连检查通过");
+
+  const { completionSchema } = await server.ssrLoadModule("/src/features/editor/shared.ts");
+  const { languageExtension } = await server.ssrLoadModule("/src/features/editor/language.ts");
+  const schema = [
+    { name: "public.orders", columns: ["order_id", "amount"] },
+    { name: "public.customers", columns: ["customer_id"] },
+    { name: "sales.orders", columns: ["sales_id"] },
+  ];
+  const index = completionSchema([
+    ...schema,
+    { name: "__proto__.constructor", columns: ["id"] },
+    { name: "public.__proto__", columns: ["field"] },
+    { name: "unqualified", columns: ["name"] },
+  ]);
+  assert.deepEqual(index.public.orders, ["order_id", "amount"]);
+  assert.deepEqual(index.public.customers, ["customer_id"]);
+  assert.deepEqual(index.public.__proto__, ["field"]);
+  assert.deepEqual(index.__proto__.constructor, ["id"]);
+  assert.deepEqual(index.unqualified, ["name"]);
+  const labels = async (extensions) => {
+    const doc = "SELECT orders.";
+    const state = EditorState.create({ doc, extensions });
+    const context = new CompletionContext(state, doc.length, true);
+    const sources = state.languageDataAt("autocomplete", doc.length);
+    const results = await Promise.all(sources.map((source) => source(context)));
+    return results.flatMap((result) => result?.options.map((option) => option.label) ?? []);
+  };
+  const original = languageExtension("postgres", schema, "public");
+  assert.equal(languageExtension("postgres", schema, "public"), original, "同一结构可跨标签复用");
+  assert.deepEqual(await labels(original), ["order_id", "amount"]);
+  const sales = languageExtension("postgres", schema, "sales");
+  assert.deepEqual(await labels(sales), ["sales_id"], "默认模式变化后需要重新补全");
+  assert.notEqual(languageExtension("mysql", schema, "sales"), sales, "方言变化后需要重建");
+  const updated = [{ name: "public.orders", columns: ["new_id"] }];
+  assert.deepEqual(await labels(languageExtension("postgres", updated, "public")), ["new_id"]);
+  assert.deepEqual(await labels(original), ["order_id", "amount"], "不同快照的补全互不影响");
+  console.log("会话缓存、请求合并、过期、取消、写入失效、重连和 SQL 补全检查通过");
 } finally {
   await server.close();
 }

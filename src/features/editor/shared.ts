@@ -4,40 +4,12 @@ import type {
   CompletionSource,
 } from "@codemirror/autocomplete";
 import type { SchemaEntry, SqlPart } from "@/lib/types";
-import {
-  MSSQL,
-  MySQL,
-  PostgreSQL,
-  SQLite,
-  type SQLDialect,
-  type SQLNamespace,
-} from "@codemirror/lang-sql";
-import type { SqlLanguage } from "sql-formatter";
+import type { SQLNamespace } from "@codemirror/lang-sql";
 
 /** 执行的范围：光标所在的那一句、选中的部分、整段脚本，或者给当前这句加 EXPLAIN。 */
 export type RunKind = "current" | "selection" | "all" | "explain";
 
 export type SqlDialectName = "sqlite" | "mysql" | "postgres" | "mssql";
-
-const DIALECTS: Readonly<Record<SqlDialectName, SQLDialect>> = {
-  sqlite: SQLite,
-  mysql: MySQL,
-  // MariaDB 走的是 MySQL 的语法
-  postgres: PostgreSQL,
-  mssql: MSSQL,
-};
-
-export const dialectFor = (kind: SqlDialectName): SQLDialect => DIALECTS[kind];
-
-const FORMAT_LANGUAGES: Readonly<Record<SqlDialectName, SqlLanguage>> = {
-  sqlite: "sqlite",
-  mysql: "mysql",
-  postgres: "postgresql",
-  mssql: "tsql",
-};
-
-/** sql-formatter 认的语言名（PostgreSQL 在它那里叫 `postgresql`）。 */
-export const formatLanguage = (kind: SqlDialectName): SqlLanguage => FORMAT_LANGUAGES[kind];
 
 /** 不是纯读的语句：要先经用户在确认卡片上同意才会执行。 */
 export const isWrite = (part: SqlPart): boolean =>
@@ -45,15 +17,17 @@ export const isWrite = (part: SqlPart): boolean =>
 
 /** 把后端给的"对象名 → 列"整理成补全要的层级：`模式.表` 是两级，不带模式的表只有一级。 */
 export function completionSchema(entries: SchemaEntry[]): SQLNamespace {
-  const root: Record<string, SQLNamespace> = {};
+  // 表名可以是 __proto__ 等任意标识符。每个模式只建一个字典，追加表时不复制已有表。
+  const root: Record<string, Record<string, string[]> | string[]> = Object.create(null);
   for (const entry of entries) {
     const dot = entry.name.lastIndexOf(".");
     if (dot > 0) {
       const scope = entry.name.slice(0, dot);
       const table = entry.name.slice(dot + 1);
-      const level = { ...((root[scope] as Record<string, SQLNamespace> | undefined) ?? {}) };
+      const existing = root[scope];
+      const level: Record<string, string[]> =
+        existing && !Array.isArray(existing) ? existing : (root[scope] = Object.create(null));
       level[table] = entry.columns;
-      root[scope] = level;
     } else {
       root[entry.name] = entry.columns;
     }

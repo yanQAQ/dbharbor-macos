@@ -20,6 +20,8 @@
   "status.enginePreviewTitle": "在 Tauri 桌面壳里运行时，这里会连接真实的 Rust 引擎",
   "status.engineReady": "本地引擎就绪",
   "status.dataDir": "数据目录：",
+  "status.chatRunning": "AI 对话进行中",
+  "status.chatConfirm": "AI 等待写入确认",
   "status.pendingSuffix": "处未提交",
   "status.pendingTitle": "有尚未提交的修改，点击回到连接",
   "status.help": "帮助",

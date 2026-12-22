@@ -254,6 +254,64 @@ async fn a_proposal_nobody_answers_expires_and_is_discarded() {
         .is_err());
 }
 
+/// 在收到卡片的同一刻模拟 WebView 退出。不依赖 UI 还能发出任何 IPC。
+#[tokio::test]
+async fn webview_exit_at_proposal_cancels_and_allows_safe_recovery() {
+    let lab = Lab::start(
+        vec![
+            calls(&[sql_call(
+                "propose_sql_change",
+                "UPDATE items SET score = 1 WHERE id = 1",
+            )]),
+            says("恢复后继续"),
+        ],
+        true,
+    )
+    .await;
+    let before = lab.items();
+    let chat = Arc::clone(&lab.chat);
+    let run = lab.send_with(&lab.input("改一下", None), move |event| {
+        if matches!(event, ChatEvent::AwaitingProposal { .. }) {
+            chat.interrupt_for_reload();
+        }
+    });
+    let outcome = tokio::time::timeout(Duration::from_secs(3), run.task)
+        .await
+        .expect("不能等到提议超时")
+        .unwrap()
+        .unwrap();
+    let proposal = lab.awaiting_proposal(&run.seen).await;
+    assert_eq!(outcome.stop, TurnStop::Cancelled);
+    assert!(!lab.chat.is_busy());
+    assert_eq!(lab.bodies().len(), 1);
+    assert_eq!(lab.items(), before);
+    assert_eq!(lab.actions(), [AiAction::Proposed, AiAction::Declined]);
+    assert_eq!(
+        lab.safety
+            .confirm(&proposal.id, &lab.correct_phrase(&proposal))
+            .await
+            .unwrap_err()
+            .code,
+        Code::ProposalExpired
+    );
+    let recovery = lab.chat.take_interrupted().unwrap();
+    assert_eq!(recovery.connection_id, lab.connection_id);
+    assert_eq!(recovery.conversation_id, outcome.conversation_id);
+    assert!(lab.chat.take_interrupted().is_none());
+    assert!(outline(&outcome.messages)
+        .last()
+        .unwrap()
+        .contains("窗口已重新加载"));
+    let next = lab
+        .send(&lab.input("继续", Some(&recovery.conversation_id)))
+        .task
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.stop, TurnStop::Answered);
+    assert_eq!(next.messages.len(), 2);
+}
+
 /// 用户中止：等着确认的提议按用户中止处理并作废；这一轮停下，不再请求模型。之后这次对话还能接着聊。
 #[tokio::test]
 async fn cancelling_the_turn_discards_the_waiting_proposal() {

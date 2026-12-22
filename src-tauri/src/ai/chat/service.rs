@@ -8,7 +8,7 @@
 //! 工具循环持续到模型回答或用户中止。每次请求仍检查上下文和用户设置的预算。
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -23,7 +23,7 @@ use super::{
     preferences::{Preferences, Shared},
     query::{Tools, TurnContext},
     tools, ChatEvent, Executed, ProposalDecision, StoredMessage, ToolArguments, ToolOutcome,
-    ToolStatus, TurnInput, TurnOutcome,
+    TurnInput, TurnOutcome,
 };
 use crate::{
     ai::{
@@ -31,6 +31,7 @@ use crate::{
         config::ProviderConfig,
         protocol::{
             AssistantContent, AssistantOutput, ChatMessage, ChatRequest, StreamEvent, ToolCall,
+            MAX_MESSAGES, MAX_REQUEST_BYTES,
         },
         ChatOutcome, ContextReport, ProviderService,
     },
@@ -56,12 +57,45 @@ const PROPOSAL_WAIT: Duration = Duration::from_secs(10 * 60);
 pub enum TurnStop {
     /// 模型说完了。
     Answered,
-    /// 用户中止了这一轮。
+    /// 用户中止，或者窗口重载导致对话中断。
     Cancelled,
 }
 
-/// 收事件的地方。前端那边没人收了（窗口关了）也不影响这一轮跑完。
+/// 交给界面的实时事件。窗口退出时由宿主请求中止。
 pub type EventSink<'a> = &'a mut (dyn FnMut(ChatEvent) + Send);
+
+/// 只暂存界面需要的事件。渠道仍逐片记账，连续文字在进入 IPC 前合并。
+#[derive(Default)]
+struct Preview {
+    events: Vec<StreamEvent>,
+    bytes: usize,
+    overflow: bool,
+}
+
+impl Preview {
+    fn push(&mut self, event: StreamEvent) {
+        if self.overflow {
+            return;
+        }
+        self.bytes += match &event {
+            StreamEvent::TextDelta { text } | StreamEvent::ReasoningDelta { text } => text.len(),
+            StreamEvent::ToolCallStart { id, name, .. } => id.len() + name.len(),
+            _ => return,
+        };
+        if self.bytes > 2 << 20 || self.events.len() >= 512 {
+            self.overflow = true;
+            return;
+        }
+        match (self.events.last_mut(), event) {
+            (Some(StreamEvent::TextDelta { text }), StreamEvent::TextDelta { text: more })
+            | (
+                Some(StreamEvent::ReasoningDelta { text }),
+                StreamEvent::ReasoningDelta { text: more },
+            ) => text.push_str(&more),
+            (_, event) => self.events.push(event),
+        }
+    }
+}
 
 /// 正在跑的这一轮。
 struct Turn {
@@ -79,9 +113,28 @@ struct Call {
     arguments: String,
 }
 
-/// 等用户决定的一份提议。`tx` 在 `decide` / `cancel` 里被取走。
-struct Gate {
-    tx: Option<oneshot::Sender<ProposalDecision>>,
+/// 对话和停止信号一起登记，确认卡片也在同一把锁下交接，避免停止和挂起卡片相互错过。
+struct ActiveTurn {
+    context: TurnContext,
+    stop: Arc<Notify>,
+    stopped: Option<&'static str>,
+    decision: Option<oneshot::Sender<ProposalDecision>>,
+}
+
+impl ActiveTurn {
+    fn cancel(&mut self, note: &'static str) {
+        self.stopped.get_or_insert(note);
+        self.stop.notify_one();
+        if let Some(tx) = self.decision.take() {
+            let _ = tx.send(rejected());
+        }
+    }
+}
+
+fn rejected() -> ProposalDecision {
+    ProposalDecision::Rejected {
+        reason: "这一轮已停止，未确认的写提议已作废".into(),
+    }
 }
 
 /// 等用户决定的结果。
@@ -122,43 +175,50 @@ fn not_executed(reason: String) -> Executed {
     }
 }
 
-/// 仅回放当前会话已存的问答。没有最终答复的旧轮次也保留原问题，用中性标记补齐协议要求的角色交替。
-/// 不重发工具参数、行数据、过程说明或错误详情，也不把未完成的操作当作已经成功。
-fn replay(messages: &[StoredMessage]) -> Vec<ChatMessage> {
-    let mut out = Vec::new();
-    let mut history = messages.iter().peekable();
-    while let Some(message) = history.next() {
-        let StoredMessage::User { text, .. } = message else {
-            continue;
-        };
-        let mut answer = None;
-        let mut reads = 0;
-        while let Some(item) = history.next_if(|m| !matches!(m, StoredMessage::User { .. })) {
-            match item {
-                StoredMessage::Assistant {
-                    kind: AnswerKind::Answer,
-                    text,
-                    ..
-                } => answer = Some(text),
-                StoredMessage::Tool {
-                    name,
-                    status: ToolStatus::Done,
-                    ..
-                } if name == "run_readonly_sql" => reads += 1,
-                _ => {}
-            }
+/// 每个估算 token 至多占 4 字节。单个批次仍过大时，交给渠道层按常规报告错误。
+fn message_capacity(available: u64) -> u64 {
+    available.min((MAX_REQUEST_BYTES / 4) as u64)
+}
+
+/// 先预留系统提示和当前问题，再从最近的完整问答开始装入。首个放不下的轮次之前全部省略。
+fn initial_messages(
+    history: &ChatHistory,
+    conversation_id: &str,
+    user_id: i64,
+    system: String,
+    text: &str,
+    available: u64,
+) -> Result<(Vec<ChatMessage>, usize), AppError> {
+    let system = ChatMessage::System { content: system };
+    let current = ChatMessage::User {
+        content: text.to_string(),
+    };
+    let mut remaining = message_capacity(available)
+        .saturating_sub(budget::estimate_message(&system) + budget::estimate_message(&current));
+    let mut messages = vec![system];
+    let dropped = history.visit_recent_turns(conversation_id, user_id, |question, answer, reads| {
+        // 两条历史消息和最后的当前问题。
+        if messages.len() + 3 > MAX_MESSAGES {
+            return false;
         }
-        out.push(ChatMessage::User {
-            content: text.clone(),
-        });
-        out.push(ChatMessage::Assistant(AssistantContent {
-            content: answer.cloned().unwrap_or_else(|| {
+        let user = ChatMessage::User { content: question };
+        let assistant = ChatMessage::Assistant(AssistantContent {
+            content: answer.unwrap_or_else(|| {
                 format!("（历史记录：这轮对话未完成，没有最终答复。已完成 {reads} 次只读查询，结果未保留。写入状态需另行核实。）")
             }),
             tool_calls: Vec::new(),
-        }));
-    }
-    out
+        });
+        let cost = budget::estimate_message(&user) + budget::estimate_message(&assistant);
+        if cost > remaining {
+            return false;
+        }
+        remaining -= cost;
+        messages.extend([assistant, user]);
+        true
+    })?;
+    messages[1..].reverse();
+    messages.push(current);
+    Ok((messages, dropped))
 }
 
 /// 问答历史总是成对出现，工具批次由一条助手消息及其所有结果组成（兼容模式下结果是 User）。
@@ -168,9 +228,7 @@ fn trim_context(
     question: &mut usize,
     available: u64,
 ) -> (usize, usize) {
-    use crate::ai::protocol::{MAX_MESSAGES, MAX_REQUEST_BYTES};
-    // 每个估算 token 至多占 4 字节。单个批次仍过大时，交给渠道层按常规报告错误。
-    let capacity = available.min((MAX_REQUEST_BYTES / 4) as u64);
+    let capacity = message_capacity(available);
     let mut cost = messages.iter().map(budget::estimate_message).sum::<u64>();
     let mut first = 1;
     while first < *question && (cost > capacity || messages.len() - (first - 1) > MAX_MESSAGES) {
@@ -220,14 +278,10 @@ pub struct ChatService {
     preferences: Shared,
     /// 打不开也不妨碍启动：对话照常可用，只是历史存不下来（每次都如实报错）。
     history: Result<Arc<ChatHistory>, Arc<AppError>>,
-    /// 正在跑的对话：同一次对话不能同时跑两轮。
-    running: Mutex<HashSet<String>>,
-    /// 正在等用户决定的提议，按这一轮的编号登记。
-    gates: Mutex<HashMap<String, Gate>>,
-    /// 被要求中止的轮次。
-    cancelled: Mutex<HashSet<String>>,
-    /// 正在跑的轮次和叫醒它的信号：这一轮在等渠道回应时，中止要能立刻打断这次等待。
-    stops: Mutex<HashMap<String, Arc<Notify>>>,
+    /// 按轮次编号登记。同一次对话不能同时跑两轮。
+    running: Mutex<HashMap<String, ActiveTurn>>,
+    /// 窗口重载后供用户找回对话。只在进程内保留两个编号。
+    interrupted: Mutex<Option<TurnContext>>,
     /// 等用户决定最多等多久（再与提议的剩余有效期取小）。测试里调短。
     proposal_wait: Duration,
 }
@@ -252,10 +306,8 @@ impl ChatService {
             providers,
             preferences,
             history,
-            running: Mutex::new(HashSet::new()),
-            gates: Mutex::new(HashMap::new()),
-            cancelled: Mutex::new(HashSet::new()),
-            stops: Mutex::new(HashMap::new()),
+            running: Mutex::new(HashMap::new()),
+            interrupted: Mutex::new(None),
             proposal_wait: PROPOSAL_WAIT,
         }
     }
@@ -324,6 +376,16 @@ impl ChatService {
         self.history()?.messages(conversation_id)
     }
 
+    pub fn message_page(
+        &self,
+        conversation_id: &str,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<StoredMessage>, AppError> {
+        self.history()?
+            .message_range(conversation_id, 0, before, Some(limit.clamp(1, 200)))
+    }
+
     pub fn delete_conversation(&self, conversation_id: &str) -> Result<(), AppError> {
         self.history()?.delete(conversation_id)
     }
@@ -371,10 +433,6 @@ impl ChatService {
             None => history.begin(&input.connection_id, text)?,
         };
 
-        // 同一次对话同一时间只跑一轮
-        if !locked(&self.running).insert(conversation_id.clone()) {
-            return Err(invalid("这次对话正在回答中：请等它说完，或者先中止"));
-        }
         let turn = Turn {
             id: uuid::Uuid::new_v4().to_string(),
             context: TurnContext {
@@ -383,13 +441,28 @@ impl ChatService {
             },
             native: provider.settings.tools,
         };
-        locked(&self.stops).insert(turn.id.clone(), Arc::new(Notify::new()));
+        {
+            let mut running = locked(&self.running);
+            if running
+                .values()
+                .any(|active| active.context.conversation_id == conversation_id)
+            {
+                return Err(invalid("这次对话正在回答中，请等它说完，或者先中止"));
+            }
+            running.insert(
+                turn.id.clone(),
+                ActiveTurn {
+                    context: turn.context.clone(),
+                    stop: Arc::new(Notify::new()),
+                    stopped: None,
+                    decision: None,
+                },
+            );
+        }
         let outcome = self
             .run_turn(&turn, input, &provider, session, history, sink)
             .await;
-        locked(&self.running).remove(&conversation_id);
-        locked(&self.stops).remove(&turn.id);
-        locked(&self.cancelled).remove(&turn.id);
+        locked(&self.running).remove(&turn.id);
         outcome
     }
 
@@ -404,7 +477,6 @@ impl ChatService {
     ) -> Result<TurnOutcome, AppError> {
         let text = input.text.trim();
         let conversation_id = turn.context.conversation_id.clone();
-        let earlier = history.messages(&conversation_id)?;
         let user_message = history.append(&conversation_id, &NewMessage::User { text })?;
         sink(ChatEvent::Started {
             turn_id: turn.id.clone(),
@@ -413,7 +485,14 @@ impl ChatService {
         });
         let result = self
             .loop_turn(
-                turn, input, text, provider, &session, &history, &earlier, sink,
+                turn,
+                input,
+                text,
+                provider,
+                &session,
+                &history,
+                user_message.id(),
+                sink,
             )
             .await;
         match result {
@@ -432,12 +511,29 @@ impl ChatService {
     }
 
     fn is_cancelled(&self, turn_id: &str) -> bool {
-        locked(&self.cancelled).contains(turn_id)
+        self.stop_note(turn_id).is_some()
     }
 
-    /// 这一轮的"停下"信号；这一轮不在跑时返回 `None`。
-    fn stop_signal(&self, turn_id: &str) -> Option<Arc<Notify>> {
-        locked(&self.stops).get(turn_id).cloned()
+    fn stop_note(&self, turn_id: &str) -> Option<&'static str> {
+        locked(&self.running)
+            .get(turn_id)
+            .and_then(|active| active.stopped)
+    }
+
+    /// 停止已失去接收窗口的轮次，包括正在等待用户决定的写提议。
+    pub fn interrupt_for_reload(&self) {
+        let mut running = locked(&self.running);
+        for active in running
+            .values_mut()
+            .filter(|active| active.stopped.is_none())
+        {
+            *locked(&self.interrupted) = Some(active.context.clone());
+            active.cancel("窗口已重新加载，这一轮已停止。已确认的写入请到变更历史核对。");
+        }
+    }
+
+    pub(crate) fn take_interrupted(&self) -> Option<TurnContext> {
+        locked(&self.interrupted).take()
     }
 
     /// 这一次请求渠道、边收边把事件交给 `relay`。
@@ -448,50 +544,66 @@ impl ChatService {
         &self,
         turn_id: &str,
         provider: &ProviderConfig,
-        request: &ChatRequest,
+        request: ChatRequest,
         relay: crate::ai::protocol::EventSink<'_>,
-    ) -> Option<Result<ChatOutcome, AppError>> {
-        let stop = self.stop_signal(turn_id)?;
+    ) -> Option<Result<(ChatOutcome, ChatRequest), AppError>> {
+        let stop = Arc::clone(&locked(&self.running).get(turn_id)?.stop);
         // 请求发出去之前就已经被中止：根本不发，不花一个 token
         if self.is_cancelled(turn_id) {
             return None;
         }
-        let (events, mut received) = tokio::sync::mpsc::unbounded_channel::<StreamEvent>();
+        let pending = Arc::new(Mutex::new(Preview::default()));
+        let events = Arc::downgrade(&pending);
         let providers = Arc::clone(&self.providers);
         let provider_id = provider.id.clone();
-        let request = request.clone();
-        let call = tokio::spawn(async move {
+        let ready = Arc::new(Notify::new());
+        let wake = Arc::clone(&ready);
+        // 任务直接接管请求，完成后交还给工具循环。中止时任务仍可独立结账。
+        let mut call = tokio::spawn(async move {
             let mut forward = |event| {
-                // 没人收了（这一轮已经被中止）就丢掉：请求照常跑完，只是为了把账结清
-                let _ = events.send(event);
-            };
-            providers.chat(&provider_id, &request, &mut forward).await
-        });
-        loop {
-            tokio::select! {
-                event = received.recv() => match event {
-                    // 中止之后不再转交：界面上这一轮已经停了，半截的回答不落盘
-                    Some(event) => {
-                        if !self.is_cancelled(turn_id) {
-                            relay(event);
-                        }
-                    }
-                    None => {
-                        if self.is_cancelled(turn_id) {
-                            return None;
-                        }
-                        return Some(match call.await {
-                            Ok(outcome) => outcome,
-                            // 任务被运行时取消或者 panic 了：当这一次请求失败处理
-                            Err(_) => Err(AppError::internal("请求渠道的任务意外结束，请重试")),
-                        });
-                    }
-                },
-                () = stop.notified() => {
-                    if self.is_cancelled(turn_id) {
-                        return None;
+                if let Some(buffer) = events.upgrade() {
+                    let mut preview = locked(&buffer);
+                    let empty = preview.events.is_empty();
+                    preview.push(event);
+                    if empty && (!preview.events.is_empty() || preview.overflow) {
+                        wake.notify_one();
                     }
                 }
+            };
+            let outcome = providers.chat(&provider_id, &request, &mut forward).await?;
+            Ok((outcome, request))
+        });
+        loop {
+            let finished = tokio::select! {
+                biased;
+                () = stop.notified() => return None,
+                outcome = &mut call => Some(outcome),
+                () = async {
+                    ready.notified().await;
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                } => None,
+            };
+            // 结束也要送出最后一段。调用界面回调时不持锁，回调本身就可能要求停止。
+            let preview = std::mem::take(&mut *locked(&pending));
+            if preview.overflow {
+                return Some(Err(AppError::new(
+                    ErrorCode::ProviderResponse,
+                    "渠道短时间内返回的内容过多，已停止本轮。请缩小问题范围后重试。",
+                )));
+            }
+            for event in preview.events {
+                if self.is_cancelled(turn_id) {
+                    return None;
+                }
+                relay(event);
+            }
+            if let Some(result) = finished {
+                if self.is_cancelled(turn_id) {
+                    return None;
+                }
+                return Some(result.unwrap_or_else(|_| {
+                    Err(AppError::internal("请求渠道的任务意外结束，请重试"))
+                }));
             }
         }
     }
@@ -505,7 +617,7 @@ impl ChatService {
         provider: &ProviderConfig,
         session: &Arc<dyn crate::drivers::DbDriver>,
         history: &ChatHistory,
-        earlier: &[StoredMessage],
+        user_id: i64,
         sink: EventSink<'_>,
     ) -> Result<TurnOutcome, AppError> {
         let conversation_id = turn.context.conversation_id.clone();
@@ -523,15 +635,11 @@ impl ChatService {
             &schema_context,
             &extra,
         );
-        let since = earlier.last().map(StoredMessage::id).unwrap_or(0);
-        let mut messages: Vec<ChatMessage> = Vec::with_capacity(earlier.len() + 3);
-        messages.push(ChatMessage::System { content: system });
-        messages.extend(replay(earlier));
-        let mut question = messages.len();
-        messages.push(ChatMessage::User {
-            content: text.to_string(),
-        });
-        let definitions = tools::definitions();
+        let definitions = if turn.native {
+            tools::definitions()
+        } else {
+            Vec::new()
+        };
         let mut stop = TurnStop::Answered;
         let mut context = ContextReport {
             estimated_input_tokens: 0,
@@ -547,12 +655,14 @@ impl ChatService {
             provider.settings.max_output_tokens,
         )?
         .available;
-        let available = if turn.native {
-            capacity.saturating_sub(budget::estimate_tools(&definitions))
-        } else {
-            capacity
+        let available = capacity.saturating_sub(budget::estimate_tools(&definitions));
+        let (messages, mut dropped_turns) =
+            initial_messages(history, &conversation_id, user_id, system, text, available)?;
+        let mut question = messages.len() - 1;
+        let mut request = ChatRequest {
+            messages,
+            tools: definitions,
         };
-        let mut dropped_turns = 0;
         let mut dropped_tools = 0;
         let mut round = 0u32;
         loop {
@@ -562,22 +672,17 @@ impl ChatService {
                 break;
             }
             sink(ChatEvent::Round { round });
-            let (turns, tools) = trim_context(&mut messages, &mut question, available);
-            dropped_turns += turns;
-            if tools > 0 && dropped_tools == 0 {
-                warnings.push(
-                    "本轮上下文较长，已省略较早的工具调用与结果，保留了原问题和最近的查询。".into(),
-                );
+            if round > 1 {
+                let (turns, tools) = trim_context(&mut request.messages, &mut question, available);
+                dropped_turns += turns;
+                if tools > 0 && dropped_tools == 0 {
+                    warnings.push(
+                        "本轮上下文较长，已省略较早的工具调用与结果，保留了原问题和最近的查询。"
+                            .into(),
+                    );
+                }
+                dropped_tools += tools;
             }
-            dropped_tools += tools;
-            let request = ChatRequest {
-                messages: messages.clone(),
-                tools: if turn.native {
-                    definitions.clone()
-                } else {
-                    Vec::new()
-                },
-            };
             let mut relay = |event: StreamEvent| match event {
                 StreamEvent::TextDelta { text } => sink(ChatEvent::TextDelta { text }),
                 StreamEvent::ReasoningDelta { text } => sink(ChatEvent::ReasoningDelta { text }),
@@ -591,13 +696,14 @@ impl ChatService {
             };
             // 中止会立刻打断这次等待（请求本身在后台跑完，见 ask_model）
             let Some(answered) = self
-                .ask_model(&turn.id, provider, &request, &mut relay)
+                .ask_model(&turn.id, provider, request, &mut relay)
                 .await
             else {
                 stop = TurnStop::Cancelled;
                 break;
             };
-            let outcome = answered?;
+            let (outcome, previous) = answered?;
+            request = previous;
             context = outcome.context;
             context.dropped_turns += dropped_turns;
             context.dropped_messages += dropped_turns * 2 + dropped_tools;
@@ -629,39 +735,36 @@ impl ChatService {
                     },
                 )?;
             }
-            if turn.native {
-                messages.push(ChatMessage::Assistant(AssistantContent {
-                    content: outcome.output.text.clone(),
-                    tool_calls: calls
+            let messages = &mut request.messages;
+            messages.push(ChatMessage::Assistant(AssistantContent {
+                content: reply,
+                tool_calls: if turn.native {
+                    calls
                         .iter()
                         .map(|call| ToolCall {
                             id: call.id.clone(),
                             name: call.name.clone(),
                             arguments: call.arguments.clone(),
                         })
-                        .collect(),
-                }));
-            } else {
-                // 回放给模型的是去掉标记代码块之后的正文，结果另起一条消息
-                messages.push(ChatMessage::Assistant(AssistantContent {
-                    content: reply.clone(),
-                    tool_calls: Vec::new(),
-                }));
-            }
+                        .collect()
+                } else {
+                    Vec::new()
+                },
+            }));
             let mut results: Vec<(String, String)> = Vec::new();
-            for call in &calls {
+            for call in calls {
                 if self.is_cancelled(&turn.id) {
                     break;
                 }
-                let executed = self.execute_call(turn, call, history, &mut *sink).await?;
+                let content = self.execute_call(turn, &call, history, &mut *sink).await?;
                 if turn.native {
                     messages.push(ChatMessage::Tool {
-                        tool_call_id: call.id.clone(),
-                        name: call.name.clone(),
-                        content: executed.for_model.clone(),
+                        tool_call_id: call.id,
+                        name: call.name,
+                        content,
                     });
                 } else {
-                    results.push((call.name.clone(), executed.for_model.clone()));
+                    results.push((call.name, content));
                 }
             }
             if self.is_cancelled(&turn.id) {
@@ -679,15 +782,11 @@ impl ChatService {
             history.append(
                 &conversation_id,
                 &NewMessage::Notice {
-                    text: "用户中止了这一轮",
+                    text: self.stop_note(&turn.id).unwrap_or("这一轮已停止"),
                 },
             )?;
         }
-        let messages: Vec<StoredMessage> = history
-            .messages(&conversation_id)?
-            .into_iter()
-            .filter(|message| message.id() > since)
-            .collect();
+        let messages = history.message_range(&conversation_id, user_id - 1, None, None)?;
         Ok(TurnOutcome {
             turn_id: turn.id.clone(),
             conversation_id: conversation_id.clone(),
@@ -706,13 +805,13 @@ impl ChatService {
         call: &Call,
         history: &ChatHistory,
         sink: EventSink<'_>,
-    ) -> Result<Executed, AppError> {
+    ) -> Result<String, AppError> {
         let call_id = clip(&call.id, 200);
         let (name, arguments, executed) = match tools::parse(&call.name, &call.arguments) {
             Err(reason) => {
                 // 工具名不认识、参数不合法：不执行，把原因回给模型
                 sink(ChatEvent::ToolInvalid {
-                    call_id,
+                    call_id: call_id.clone(),
                     name: clip(&call.name, 100),
                     reason: reason.clone(),
                 });
@@ -732,32 +831,31 @@ impl ChatService {
                 });
                 let executed = match &parsed.arguments {
                     ToolArguments::ProposeSqlChange { sql } => {
-                        self.propose(turn, &call_id.clone(), sql, &mut *sink)
-                            .await?
+                        self.propose(turn, &call_id, sql, &mut *sink).await?
                     }
                     _ => self.tools.execute(&turn.context, &parsed).await,
                 };
-                sink(ChatEvent::ToolFinished {
-                    call_id,
-                    outcome: executed.outcome.clone(),
-                });
-                (
-                    parsed.name.to_string(),
-                    Some(parsed.arguments.clone()),
-                    executed,
-                )
+                (parsed.name.to_string(), Some(parsed.arguments), executed)
             }
         };
+        let status = executed.outcome.status();
+        let summary = executed.outcome.summary();
+        if arguments.is_some() {
+            sink(ChatEvent::ToolFinished {
+                call_id,
+                outcome: executed.outcome,
+            });
+        }
         history.append(
             &turn.context.conversation_id,
             &NewMessage::Tool {
                 name: &name,
                 arguments: arguments.as_ref(),
-                status: executed.outcome.status(),
-                summary: &executed.outcome.summary(),
+                status,
+                summary: &summary,
             },
         )?;
-        Ok(executed)
+        Ok(executed.for_model)
     }
 
     // -----------------------------------------------------------------------
@@ -824,11 +922,31 @@ impl ChatService {
             false,
             None,
         )?;
+        let (tx, rx) = oneshot::channel();
+        let waiting = {
+            let mut running = locked(&self.running);
+            if let Some(active) = running
+                .get_mut(&turn.id)
+                .filter(|active| active.stopped.is_none())
+            {
+                active.decision = Some(tx);
+                true
+            } else {
+                false
+            }
+        };
+        if !waiting {
+            return self.settle(turn, sql_text, &proposal, Verdict::Decided(rejected()));
+        }
+        // 卡片一到界面就可能被关闭。发事件时必须已经可以接收决定，且不能持有登记表的锁。
         sink(ChatEvent::AwaitingProposal {
             call_id: call_id.to_string(),
             proposal: Box::new(proposal.clone()),
         });
-        let verdict = self.wait_for_decision(&turn.id, &proposal).await;
+        let verdict = self.wait_for_decision(rx, &proposal).await;
+        if let Some(active) = locked(&self.running).get_mut(&turn.id) {
+            active.decision = None;
+        }
         sink(ChatEvent::ProposalResolved {
             call_id: call_id.to_string(),
         });
@@ -836,21 +954,21 @@ impl ChatService {
     }
 
     /// 等用户决定，最多等到提议过期。
-    async fn wait_for_decision(&self, turn_id: &str, proposal: &Proposal) -> Verdict {
-        let (tx, rx) = oneshot::channel();
-        locked(&self.gates).insert(turn_id.to_string(), Gate { tx: Some(tx) });
+    async fn wait_for_decision(
+        &self,
+        rx: oneshot::Receiver<ProposalDecision>,
+        proposal: &Proposal,
+    ) -> Verdict {
         // 不超过闸门给这份提议的有效期：过期之后它本来就作废了
         let left = Duration::from_millis(proposal.expires_at.saturating_sub(now_millis()));
-        let verdict = tokio::select! {
+        tokio::select! {
             decided = rx => match decided {
                 Ok(decision) => Verdict::Decided(decision),
                 // 发送端没了（这一轮被整个撤掉）：当作没有人决定
                 Err(_) => Verdict::TimedOut,
             },
             _ = tokio::time::sleep(self.proposal_wait.min(left)) => Verdict::TimedOut,
-        };
-        locked(&self.gates).remove(turn_id);
-        verdict
+        }
     }
 
     /// 用户对一份写提议的决定。只说明"把什么告诉模型"，不触发任何执行。
@@ -863,13 +981,10 @@ impl ChatService {
                 )));
             }
         }
-        let sent = {
-            let mut gates = locked(&self.gates);
-            match gates.get_mut(turn_id) {
-                Some(gate) => gate.tx.take().is_some_and(|tx| tx.send(decision).is_ok()),
-                None => false,
-            }
-        };
+        let sent = locked(&self.running)
+            .get_mut(turn_id)
+            .and_then(|active| active.decision.take())
+            .is_some_and(|tx| tx.send(decision).is_ok());
         if sent {
             Ok(())
         } else {
@@ -883,17 +998,8 @@ impl ChatService {
     /// 正在等渠道回应的那一次请求不再等它（请求本身在后台跑完，账本照常结账）。
     /// 只认正在跑的轮次——别的编号什么都不做，也不留下标记。
     pub fn cancel(&self, turn_id: &str) {
-        let Some(stop) = self.stop_signal(turn_id) else {
-            return;
-        };
-        locked(&self.cancelled).insert(turn_id.to_string());
-        stop.notify_one();
-        if let Some(gate) = locked(&self.gates).remove(turn_id) {
-            if let Some(tx) = gate.tx {
-                let _ = tx.send(ProposalDecision::Rejected {
-                    reason: "用户中止了这一轮，这个写操作没有执行".to_string(),
-                });
-            }
+        if let Some(active) = locked(&self.running).get_mut(turn_id) {
+            active.cancel("用户中止了这一轮");
         }
     }
 
@@ -1096,7 +1202,41 @@ fn split_calls(output: &AssistantOutput, round: u32, native: bool) -> (Vec<Call>
 
 #[cfg(test)]
 mod tests {
+    use super::super::ToolStatus;
     use super::*;
+
+    #[test]
+    fn stream_preview_batches_deltas_and_keeps_event_order() {
+        let mut preview = Preview::default();
+        for _ in 0..10_000 {
+            preview.push(StreamEvent::TextDelta { text: "答".into() });
+        }
+        preview.push(StreamEvent::ReasoningDelta { text: "想".into() });
+        preview.push(StreamEvent::ToolCallStart {
+            index: 0,
+            id: "1".into(),
+            name: "list_tables".into(),
+        });
+        preview.push(StreamEvent::TextDelta { text: "完".into() });
+        assert_eq!(preview.events.len(), 4);
+        assert!(
+            matches!(&preview.events[0], StreamEvent::TextDelta { text } if text == &"答".repeat(10_000))
+        );
+        assert!(matches!(
+            &preview.events[1],
+            StreamEvent::ReasoningDelta { .. }
+        ));
+        assert!(matches!(
+            &preview.events[2],
+            StreamEvent::ToolCallStart { .. }
+        ));
+        assert!(!preview.overflow);
+        preview.push(StreamEvent::TextDelta {
+            text: "x".repeat(2 << 20),
+        });
+        assert!(preview.overflow);
+        assert_eq!(preview.events.len(), 4);
+    }
 
     #[test]
     fn long_chats_preserve_the_question_and_whole_recent_batches() {
@@ -1135,119 +1275,262 @@ mod tests {
         );
     }
 
-    #[test]
-    fn history_replays_as_strict_turns_of_question_and_final_answer() {
-        let messages = vec![
-            StoredMessage::User {
-                id: 1,
-                text: "第一问".to_string(),
-                created_at: 1,
-            },
-            StoredMessage::Assistant {
-                id: 2,
-                text: "让我查查".to_string(),
-                kind: AnswerKind::Note,
-                created_at: 2,
-            },
-            StoredMessage::Tool {
-                id: 3,
-                name: "run_readonly_sql".to_string(),
-                arguments: None,
-                status: ToolStatus::Done,
-                summary: "返回 3 行".to_string(),
-                created_at: 3,
-            },
-            StoredMessage::Assistant {
-                id: 4,
-                text: "第一答".to_string(),
-                kind: AnswerKind::Answer,
-                created_at: 4,
-            },
-            // 第二问因错误中断，仍能继续追问
-            StoredMessage::User {
-                id: 5,
-                text: "第二问".to_string(),
-                created_at: 5,
-            },
-            StoredMessage::Notice {
-                id: 6,
-                text: "这一轮没能完成".to_string(),
-                created_at: 6,
-            },
-            StoredMessage::User {
-                id: 7,
-                text: "第三问".to_string(),
-                created_at: 7,
-            },
-            StoredMessage::Assistant {
-                id: 8,
-                text: "第三答".to_string(),
-                kind: AnswerKind::Answer,
-                created_at: 8,
-            },
-        ];
-        let replayed = replay(&messages);
-        assert_eq!(
-            replayed,
-            vec![
-                ChatMessage::User {
-                    content: "第一问".to_string()
-                },
-                ChatMessage::Assistant(AssistantContent {
-                    content: "第一答".to_string(),
-                    tool_calls: Vec::new()
+    // 旧版全量回放，用于逐条核对按预算读取的结果。
+    fn replay(messages: &[StoredMessage]) -> Vec<ChatMessage> {
+        let mut out = Vec::new();
+        let mut history = messages.iter().peekable();
+        while let Some(message) = history.next() {
+            let StoredMessage::User { text, .. } = message else {
+                continue;
+            };
+            let mut answer = None;
+            let mut reads = 0;
+            while let Some(item) = history.next_if(|m| !matches!(m, StoredMessage::User { .. })) {
+                match item {
+                    StoredMessage::Assistant {
+                        kind: AnswerKind::Answer,
+                        text,
+                        ..
+                    } => answer = Some(text),
+                    StoredMessage::Tool {
+                        name,
+                        status: ToolStatus::Done,
+                        ..
+                    } if name == "run_readonly_sql" => reads += 1,
+                    _ => {}
+                }
+            }
+            out.push(ChatMessage::User {
+                content: text.clone(),
+            });
+            out.push(ChatMessage::Assistant(AssistantContent {
+                content: answer.cloned().unwrap_or_else(|| {
+                    format!("（历史记录：这轮对话未完成，没有最终答复。已完成 {reads} 次只读查询，结果未保留。写入状态需另行核实。）")
                 }),
-                ChatMessage::User { content: "第二问".to_string() },
-                ChatMessage::Assistant(AssistantContent {
-                    content: "（历史记录：这轮对话未完成，没有最终答复。已完成 0 次只读查询，结果未保留。写入状态需另行核实。）".to_string(),
-                    tool_calls: Vec::new(),
-                }),
-                ChatMessage::User {
-                    content: "第三问".to_string()
-                },
-                ChatMessage::Assistant(AssistantContent {
-                    content: "第三答".to_string(),
-                    tool_calls: Vec::new()
-                }),
-            ],
-            "中断时保留原问题，省略过程和错误详情"
-        );
-        assert!(replay(&[]).is_empty());
+                tool_calls: Vec::new(),
+            }));
+        }
+        out
     }
 
-    /// 回放的历史里不会出现行数据：工具消息根本不回放。
+    fn full_replay(history: &ChatHistory, id: &str, available: u64) -> (Vec<ChatMessage>, usize) {
+        let earlier = history.messages(id).unwrap();
+        let mut messages = vec![ChatMessage::System {
+            content: "系统".into(),
+        }];
+        messages.extend(replay(&earlier));
+        let mut question = messages.len();
+        messages.push(ChatMessage::User {
+            content: "继续".into(),
+        });
+        let (dropped, tools) = trim_context(&mut messages, &mut question, available);
+        assert_eq!(tools, 0);
+        (messages, dropped)
+    }
+
+    fn recent(
+        history: &ChatHistory,
+        id: &str,
+        before: i64,
+        available: u64,
+    ) -> (Vec<ChatMessage>, usize) {
+        initial_messages(history, id, before, "系统".into(), "继续", available).unwrap()
+    }
+
+    #[test]
+    fn history_replays_as_strict_turns_of_question_and_final_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = ChatHistory::open(&dir.path().join("chat.db")).unwrap();
+        let id = history.begin("a", "第一问").unwrap();
+        let other = history.begin("b", "不应出现").unwrap();
+        assert_eq!(
+            recent(&history, &id, i64::MAX, 100),
+            full_replay(&history, &id, 100)
+        );
+        for message in [
+            NewMessage::User { text: "第一问" },
+            NewMessage::Assistant {
+                text: "让我查查",
+                kind: AnswerKind::Note,
+            },
+            NewMessage::Assistant {
+                text: "第一答",
+                kind: AnswerKind::Answer,
+            },
+            NewMessage::User { text: "第二问" },
+            NewMessage::Notice {
+                text: "这一轮没能完成",
+            },
+            NewMessage::User { text: "第三问" },
+            NewMessage::Assistant {
+                text: "第三答",
+                kind: AnswerKind::Answer,
+            },
+        ] {
+            history.append(&id, &message).unwrap();
+            history
+                .append(
+                    &other,
+                    &NewMessage::User {
+                        text: "不应出现"
+                    },
+                )
+                .unwrap();
+        }
+        // 从恰好差一个 token 到完全放得下，问题和回答都不能拆开，也不能跳过较大的轮次。
+        for available in 0..=200 {
+            assert_eq!(
+                recent(&history, &id, i64::MAX, available),
+                full_replay(&history, &id, available),
+                "预算 {available}"
+            );
+        }
+        let expected = full_replay(&history, &id, 200);
+        assert_eq!(expected.0.len(), 8);
+        let current = history
+            .append(&id, &NewMessage::User { text: "继续" })
+            .unwrap();
+        history
+            .append(
+                &id,
+                &NewMessage::Notice {
+                    text: "当前轮次"
+                },
+            )
+            .unwrap();
+        assert_eq!(recent(&history, &id, current.id(), 200), expected);
+    }
+
     #[test]
     fn replayed_history_carries_no_tool_results() {
-        let secret = "行里的秘密值-9f3a";
-        let messages = vec![
-            StoredMessage::User {
-                id: 1,
-                text: "看看".to_string(),
-                created_at: 1,
-            },
-            StoredMessage::Tool {
-                id: 2,
-                name: "run_readonly_sql".to_string(),
-                arguments: Some(ToolArguments::RunReadonlySql {
-                    sql: "SELECT note FROM t".to_string(),
-                }),
-                status: ToolStatus::Done,
-                summary: format!("返回 1 行、1 列：{secret}"),
-                created_at: 2,
-            },
-            StoredMessage::Assistant {
-                id: 3,
-                text: "查到了".to_string(),
-                kind: AnswerKind::Answer,
-                created_at: 3,
-            },
-        ];
-        let partial = serde_json::to_string(&replay(&messages[..2])).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let history = ChatHistory::open(&dir.path().join("chat.db")).unwrap();
+        let id = history.begin("a", "看看").unwrap();
+        history
+            .append(&id, &NewMessage::User { text: "看看" })
+            .unwrap();
+        for status in [ToolStatus::Done, ToolStatus::Failed, ToolStatus::Refused] {
+            history
+                .append(
+                    &id,
+                    &NewMessage::Tool {
+                        name: tools::READONLY_SQL,
+                        arguments: Some(&ToolArguments::RunReadonlySql {
+                            sql: "SELECT note FROM t".into(),
+                        }),
+                        status,
+                        summary: "不应回放的摘要",
+                    },
+                )
+                .unwrap();
+        }
+        let payload = || serde_json::to_string(&recent(&history, &id, i64::MAX, 200).0).unwrap();
+        let partial = payload();
         assert!(partial.contains("看看") && partial.contains("已完成 1 次只读查询"));
-        assert!(!partial.contains(secret) && !partial.contains("SELECT note"));
-        let text = serde_json::to_string(&replay(&messages)).unwrap();
-        assert!(!text.contains(secret), "{text}");
-        assert!(!text.contains("run_readonly_sql"), "{text}");
+        history
+            .append(
+                &id,
+                &NewMessage::Assistant {
+                    text: "查到了",
+                    kind: AnswerKind::Answer,
+                },
+            )
+            .unwrap();
+        let final_text = payload();
+        assert!(final_text.contains("查到了") && !final_text.contains("未完成"));
+        for text in [partial, final_text] {
+            assert!(
+                !text.contains("不应回放")
+                    && !text.contains("SELECT note")
+                    && !text.contains(tools::READONLY_SQL)
+            );
+        }
+    }
+
+    #[test]
+    fn replay_stops_at_the_protocol_limit_and_counts_older_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.db");
+        let history = ChatHistory::open(&path).unwrap();
+        let id = history.begin("a", "旧问题").unwrap();
+        for i in 0..600 {
+            history
+                .append(
+                    &id,
+                    &NewMessage::User {
+                        text: &format!("问题{i}"),
+                    },
+                )
+                .unwrap();
+        }
+        // 模拟升级前的历史库，重新打开后必须保留全部历史。
+        drop(history);
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch("DROP INDEX messages_by_turn")
+            .unwrap();
+        let history = ChatHistory::open(&path).unwrap();
+        let actual = recent(&history, &id, i64::MAX, u64::MAX);
+        assert_eq!(actual.0.len(), MAX_MESSAGES);
+        assert_eq!(actual.1, 600 - (MAX_MESSAGES - 2) / 2);
+        assert_eq!(actual, full_replay(&history, &id, u64::MAX));
+        assert_eq!(history.messages(&id).unwrap().len(), 600);
+    }
+
+    #[test]
+    #[ignore = "本机对比长对话的全量回放和按预算读取"]
+    fn benchmark_chat_history_replay() {
+        use std::time::Instant;
+        let dir = tempfile::tempdir().unwrap();
+        let history = ChatHistory::open(&dir.path().join("chat.db")).unwrap();
+        let id = history.begin("test", "追问").unwrap();
+        let body = "a".repeat(4096);
+        for i in 0..3000 {
+            let question = format!("第{i}轮");
+            for message in [
+                NewMessage::User { text: &question },
+                NewMessage::Assistant {
+                    text: "先查询",
+                    kind: AnswerKind::Note,
+                },
+                NewMessage::Tool {
+                    name: tools::READONLY_SQL,
+                    arguments: Some(&ToolArguments::RunReadonlySql {
+                        sql: "SELECT 1".into(),
+                    }),
+                    status: ToolStatus::Done,
+                    summary: "返回 1 行",
+                },
+                NewMessage::Assistant {
+                    text: &body,
+                    kind: AnswerKind::Answer,
+                },
+            ] {
+                history.append(&id, &message).unwrap();
+            }
+        }
+        let mut full = Vec::new();
+        let mut bounded = Vec::new();
+        for run in 0..=5 {
+            let start = Instant::now();
+            let expected = full_replay(&history, &id, 32768);
+            let old = start.elapsed();
+            let start = Instant::now();
+            let actual = recent(&history, &id, i64::MAX, 32768);
+            let new = start.elapsed();
+            assert_eq!(actual, expected);
+            println!(
+                "run={run} full={old:?} bounded={new:?} dropped={}",
+                actual.1
+            );
+            if run > 0 {
+                full.push(old);
+                bounded.push(new);
+            }
+        }
+        full.sort();
+        bounded.sort();
+        println!("median: full={:?} bounded={:?}", full[2], bounded[2]);
     }
 
     #[test]

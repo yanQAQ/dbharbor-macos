@@ -24,11 +24,27 @@ pub async fn chat_send(
     input: TurnInput,
     on_event: tauri::ipc::Channel<ChatEvent>,
 ) -> Result<TurnOutcome, AppError> {
+    let chat = state.chat();
+    let mut turn = None;
     let mut sink = move |event: ChatEvent| {
-        // 前端那边没人收了（窗口关了）：不影响后端把这一轮跑完、记完账
-        let _ = on_event.send(event);
+        if let ChatEvent::Started { turn_id, .. } = &event {
+            turn = Some(turn_id.clone());
+        }
+        if on_event.send(event).is_err() {
+            if let Some(id) = turn.take() {
+                chat.cancel(&id);
+            }
+        }
     };
-    state.chat().send(&input, &mut sink).await
+    chat.send(&input, &mut sink).await
+}
+
+/// 只取一次中断位置，不重发问题，也不恢复确认卡片。
+#[tauri::command]
+pub(crate) fn chat_take_interrupted(
+    state: State<'_, AppState>,
+) -> Option<crate::ai::chat::query::TurnContext> {
+    state.chat().take_interrupted()
 }
 
 /// 用户对一份写提议的决定（执行了 / 没执行）。提议已经不在等待时报错。
@@ -70,8 +86,13 @@ pub fn chat_search(
 pub fn chat_messages(
     state: State<'_, AppState>,
     conversation_id: String,
+    before_id: Option<i64>,
+    limit: Option<u32>,
 ) -> Result<Vec<StoredMessage>, AppError> {
-    state.chat().messages(&conversation_id)
+    match limit {
+        Some(n) => state.chat().message_page(&conversation_id, before_id, n),
+        None => state.chat().messages(&conversation_id),
+    }
 }
 
 #[tauri::command(async)]

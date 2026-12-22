@@ -1,5 +1,15 @@
 import { shortcuts } from "@/lib/platform";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpRight,
   LoaderCircle,
@@ -28,12 +38,9 @@ import {
   type ProviderView,
   type SchemaGroup,
   type StoredMessage,
-  type ToolArguments,
-  type ToolOutcome,
-  type ToolStatus,
 } from "@/lib/types";
 import { useLoader } from "@/lib/useLoader";
-import { useChatStore, type LiveItem, type SessionTurn } from "@/stores/chat";
+import { useChatStore, type LiveItem, type SessionDetail } from "@/stores/chat";
 import { useConnectionsStore } from "@/stores/connections";
 import { toast } from "@/stores/toast";
 import { useUiStore } from "@/stores/ui";
@@ -42,109 +49,14 @@ import { Markdown } from "./Markdown";
 import { ToolCard } from "./ToolCard";
 import { QUICK_PROMPTS } from "./quickPrompts";
 
-/** 消息流里的一项：落盘的消息和正在跑的那一轮拼在一起。 */
-type Item =
-  | { key: string; kind: "user"; text: string }
-  | { key: string; kind: "assistant"; text: string; note: boolean }
-  | {
-      key: string;
-      kind: "tool";
-      name: string;
-      args: ToolArguments | null;
-      status: ToolStatus | "running";
-      summary?: string;
-      outcome: ToolOutcome | null;
-      reason: string | null;
-    }
-  | { key: string; kind: "notice"; text: string }
-  | { key: string; kind: "reasoning"; text: string };
-
-function storedItem(message: StoredMessage): Item {
-  switch (message.role) {
-    case "user":
-      return { key: `m${message.id}`, kind: "user", text: message.text };
-    case "assistant":
-      return {
-        key: `m${message.id}`,
-        kind: "assistant",
-        text: message.text,
-        note: message.kind === "note",
-      };
-    case "tool":
-      return {
-        key: `m${message.id}`,
-        kind: "tool",
-        name: message.name,
-        args: message.arguments,
-        status: message.status,
-        summary: message.summary,
-        outcome: null,
-        reason: null,
-      };
-    case "notice":
-      return { key: `m${message.id}`, kind: "notice", text: message.text };
+function unfinishedQuestion(messages: StoredMessage[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.role === "assistant" && message.kind === "answer") break;
+    if (message?.role === "user") return message.text;
   }
+  return null;
 }
-
-function liveItems(live: LiveItem[], prefix: string): Item[] {
-  return live.map((item, index): Item => {
-    switch (item.kind) {
-      case "text":
-        // 工具调用之前说的话是过程说明；最后的那段才是（正在写的）回答
-        return {
-          key: `${prefix}${item.id}`,
-          kind: "assistant",
-          text: item.text,
-          note: index < live.length - 1,
-        };
-      case "reasoning":
-        return { key: `${prefix}${item.id}`, kind: "reasoning", text: item.text };
-      case "tool":
-        return {
-          key: `${prefix}${item.id}`,
-          kind: "tool",
-          name: item.name,
-          args: item.arguments,
-          status: item.status,
-          outcome: item.outcome,
-          reason: item.reason,
-        };
-    }
-  });
-}
-
-/**
- * 消息流里要显示的各项：落盘的消息，加上正在跑的那一轮。
- * 这一回里说完了的几轮（sessionTurns）用内存里的完整版本——落盘的工具消息只有摘要，
- * 结果表格从这里来；别的轮次（重新打开对话时）只有落盘的。
- */
-function itemsOf(
-  messages: StoredMessage[],
-  live: LiveItem[],
-  sessionTurns: readonly SessionTurn[],
-): Item[] {
-  const turns = new Map(sessionTurns.map((turn) => [turn.userMessageId, turn]));
-  const items: Item[] = [];
-  let inTurn = false;
-  for (const message of messages) {
-    if (message.role === "user") {
-      items.push(storedItem(message));
-      const turn = turns.get(message.id);
-      if (turn) {
-        items.push(...liveItems(turn.items, `s${message.id}-`));
-        inTurn = true;
-      } else {
-        inTurn = false;
-      }
-      continue;
-    }
-    if (!inTurn) items.push(storedItem(message));
-  }
-  return [...items, ...liveItems(live, "l")];
-}
-
-const NO_TURNS: readonly SessionTurn[] = [];
-const NO_LIVE: LiveItem[] = [];
 
 function ago(millis: number): string {
   const minutes = Math.round((Date.now() - millis) / 60_000);
@@ -174,35 +86,28 @@ export function ChatView() {
   const connectionsLoaded = useConnectionsStore((state) => state.loaded);
   const loadConnections = useConnectionsStore((state) => state.load);
   const activeConnection = useWorkspaceStore((state) => state.activeId);
-  const openTabs = useWorkspaceStore((state) => state.tabs);
   const connectionId = useChatStore((state) => state.connectionId);
   const setConnection = useChatStore((state) => state.setConnection);
   const conversationId = useChatStore((state) => state.conversationId);
   const conversations = useChatStore((state) => state.conversations);
   const refreshConversations = useChatStore((state) => state.refreshConversations);
   const newConversation = useChatStore((state) => state.newConversation);
-  const openConversation = useChatStore((state) => state.openConversation);
   const deleteConversation = useChatStore((state) => state.deleteConversation);
   const messages = useChatStore((state) => state.messages);
-  const live = useChatStore((state) => state.live);
   const liveConversationId = useChatStore((state) => state.liveConversationId);
-  const sessionTurns = useChatStore((state) => state.sessionTurns);
+  const retryText = useChatStore((state) => state.retryText);
   const running = useChatStore((state) => state.running);
   const awaiting = useChatStore((state) => state.awaiting);
   const context = useChatStore((state) => state.context);
   const warning = useChatStore((state) => state.warning);
   const error = useChatStore((state) => state.error);
   const schemaTables = useChatStore((state) => state.schemaTables);
-  const toggleTable = useChatStore((state) => state.toggleTable);
   const send = useChatStore((state) => state.send);
   const cancel = useChatStore((state) => state.cancel);
   const decide = useChatStore((state) => state.decide);
 
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
-  const scrollRef = useRef<HTMLDivElement>(null);
-  /** 用户没有往上翻的时候，新内容到了就跟着滚到底。 */
-  const [stick, setStick] = useState(true);
   const [hits, setHits] = useState<ConversationSummary[] | null>(null);
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
@@ -250,21 +155,12 @@ export function ChatView() {
     () => (current ? ipc.chatRowLimit(current) : Promise.resolve(200)),
     `chat-row-limit|${current}`,
   );
-  const schema = useLoader(
-    () => (current ? ipc.chatSchemaOptions(current) : Promise.resolve([] as SchemaGroup[])),
-    `chat-schema|${current}`,
-  );
-
-  // 进页面时连接可能还没打开，表结构那一次读不成。等连接打开了（发送、选连接、点"表结构"
-  // 都会打开它）补读一次，之后不再重试
-  const connected = openTabs.some((tab) => tab.connectionId === current);
-  const wasConnected = useRef(connected);
-  const schemaError = schema.error;
-  const reloadSchema = schema.reload;
-  useEffect(() => {
-    if (connected && !wasConnected.current && schemaError) void reloadSchema();
-    wasConnected.current = connected;
-  }, [connected, schemaError, reloadSchema]);
+  // 查看本机历史无需连接数据库。仅在展开面板时枚举表，避免大库拖慢对话恢复。
+  const schema = useLoader<SchemaGroup[]>(async (signal) => {
+    if (!current || !schemaOpen) return [];
+    await ensureConnected(current);
+    return signal.aborted ? [] : ipc.chatSchemaOptions(current);
+  }, `chat-schema|${current}|${schemaOpen}`);
 
   // 搜索对话：输入停下来再查
   useEffect(() => {
@@ -288,32 +184,16 @@ export function ChatView() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [search]);
+  }, [search, connectionId]);
 
-  // 正在跑的那一轮属于别的对话时（用户中途切走了），它的内容不跟过来
-  const shownLive = conversationId === liveConversationId ? live : NO_LIVE;
-  const finishedTurns =
-    conversationId !== null ? (sessionTurns[conversationId] ?? NO_TURNS) : NO_TURNS;
-  const items = useMemo(
-    () => itemsOf(messages, shownLive, finishedTurns),
-    [messages, shownLive, finishedTurns],
-  );
   const listed = hits ?? conversations;
+  const retry = running ? null : (retryText ?? unfinishedQuestion(messages));
 
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (node && stick) node.scrollTop = items.length ? node.scrollHeight : 0;
-  }, [items, stick]);
-
-  const pickConnection = async (id: string): Promise<void> => {
-    try {
-      // AI 要在这条连接上查询和提议，会话得先打开（与 SQL 编辑器同一个办法：没打开才打开）
-      await ensureConnected(id);
-      await setConnection(id);
-      setHits(null);
-    } catch (err) {
-      toast(errorMessage(err), "error");
-    }
+  const pickConnection = (id: string): void => {
+    setHits(null);
+    setDraft("");
+    setSchemaOpen(false);
+    void setConnection(id);
   };
 
   const submit = (text: string): void => {
@@ -333,14 +213,6 @@ export function ChatView() {
     void send(content, provider);
   };
 
-  const toggleSchemaPanel = (): void => {
-    if (!schemaOpen && current) {
-      // 表结构要从数据库里读：连接没打开就先打开，打开了之后会补读（见上面的 effect）
-      void ensureConnected(current).catch((err: unknown) => toast(errorMessage(err), "error"));
-    }
-    setSchemaOpen((open) => !open);
-  };
-
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -348,10 +220,10 @@ export function ChatView() {
     }
   };
 
-  const followUp = (prompt: string): void => {
+  const followUp = useCallback((prompt: string): void => {
     setDraft(prompt);
     document.getElementById("chat-input")?.focus();
-  };
+  }, []);
 
   const runPrompt = (id: (typeof QUICK_PROMPTS)[number]["id"]): void => {
     const prompt = QUICK_PROMPTS.find((candidate) => candidate.id === id)?.build(
@@ -389,36 +261,7 @@ export function ChatView() {
               {search.trim() ? "没有搜到的对话" : "这条连接上还没有对话"}
             </p>
           ) : (
-            <ul className="flex flex-col gap-0.5">
-              {listed.map((conversation) => (
-                // 删除按钮与打开对话的按钮是并排的两个按钮（按钮里不能再套按钮）
-                <li key={conversation.id} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => void openConversation(conversation.id)}
-                    className={`flex w-full items-start gap-1 rounded-md py-1.5 pr-9 pl-2 text-left hover:bg-neutral-200/60 dark:hover:bg-neutral-800 ${
-                      conversation.id === conversationId ? "bg-[var(--tint)]" : ""
-                    }`}
-                    data-chat-conversation={conversation.id}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] text-neutral-800 dark:text-neutral-200">
-                        {conversation.title || "（空）"}
-                      </span>
-                      <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {conversation.messageCount} 条 · {ago(conversation.updatedAt)}
-                      </span>
-                    </span>
-                  </button>
-                  <IconButton
-                    label="删除这次对话"
-                    icon={Trash2}
-                    className="absolute top-1.5 right-1"
-                    onClick={() => setDeleting(conversation)}
-                  />
-                </li>
-              ))}
-            </ul>
+            <ConversationList listed={listed} onDelete={setDeleting} />
           )}
         </div>
       </aside>
@@ -476,7 +319,7 @@ export function ChatView() {
             <Button
               size="sm"
               variant={schemaOpen ? "primary" : "secondary"}
-              onClick={toggleSchemaPanel}
+              onClick={() => setSchemaOpen((open) => !open)}
               data-chat-schema-toggle
             >
               <Table2 className="h-3.5 w-3.5" aria-hidden />
@@ -531,7 +374,7 @@ export function ChatView() {
         <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 px-4 py-2">
           <div className="min-w-64">
             <Toggle
-              checked={preferences.data?.sampleData === true}
+              checked={preferences.fresh && preferences.data?.sampleData === true}
               onChange={(checked) => {
                 if (!current) return;
                 ipc
@@ -539,12 +382,12 @@ export function ChatView() {
                   .then(() => preferences.reload())
                   .catch((err: unknown) => toast(errorMessage(err), "error"));
               }}
-              disabled={!current || preferences.data === null}
+              disabled={!current || !preferences.fresh || preferences.data === null}
               label="允许发送示例数据"
               description="关闭时只发送表的结构；AI 主动查询的结果照常回传"
             />
           </div>
-          {preferences.data?.sampleData && (
+          {preferences.fresh && preferences.data?.sampleData && (
             <div className="flex-1" data-chat-sample-warning>
               <Alert tone="warning" className="py-1.5">
                 已打开：AI 可以主动读取每张表的前几行，示例数据会发往
@@ -555,41 +398,40 @@ export function ChatView() {
           )}
         </div>
 
-        {/* 消息流 */}
-        <div
-          ref={scrollRef}
-          onScroll={(event) => {
-            const node = event.currentTarget;
-            setStick(node.scrollHeight - node.scrollTop - node.clientHeight < 80);
-          }}
-          className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
-          data-chat-stream
-        >
-          {items.length === 0 && !running ? (
-            <EmptyState onPick={followUp} />
-          ) : (
-            <ul className="mx-auto flex max-w-3xl flex-col gap-3">
-              {items.map((item) => (
-                <MessageRow
-                  key={item.key}
-                  item={item}
-                  connectionId={current}
-                  onFollowUp={followUp}
-                />
-              ))}
-              {running && live.length === 0 && (
-                <li className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                  正在思考
-                </li>
-              )}
-            </ul>
-          )}
-        </div>
+        <MessageStream
+          key={conversationId ?? "new"}
+          conversationId={conversationId}
+          connectionId={current}
+          onFollowUp={followUp}
+        />
 
         {/* 输入区 */}
         <footer className="composer shrink-0 px-5 pb-4">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
+            {running && <TurnProgress other={conversationId !== liveConversationId} />}
+            {retry && (
+              <div
+                className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400"
+                data-chat-retry
+              >
+                <span>上一轮未完成。已确认的写入请先核对变更历史。</span>
+                <Button
+                  size="sm"
+                  onClick={() => followUp(retry)}
+                  disabled={!!draft.trim()}
+                  title={draft.trim() ? "请先清空输入框" : "仅填入原问题，不自动发送"}
+                >
+                  找回原问题
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => useUiStore.getState().navigate("history")}
+                >
+                  变更历史
+                </Button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-1">
               <Sparkles className="h-3.5 w-3.5 text-neutral-400" aria-hidden />
               {QUICK_PROMPTS.map((prompt) => (
@@ -655,46 +497,13 @@ export function ChatView() {
             </Button>
           </div>
           <p className="border-b border-neutral-200 px-3 py-2 text-[11px] leading-4 text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-            只发送勾选的表的结构（表名、列、类型、外键、索引），不发送任何数据。没勾选的表 AI
-            看不到。
+            勾选的表结构会随问题发送。AI 还可以通过工具查看其他表的结构和查询结果。
           </p>
           <div className="min-h-0 flex-1 overflow-y-auto p-2" data-chat-schema>
-            {schema.error && <Alert>{schema.error.message}</Alert>}
-            {!schema.error && !schema.data && schema.loading && (
-              <p className="text-xs">正在读取…</p>
-            )}
-            {!schema.error &&
-              schema.data &&
-              schema.data.map((group) => (
-                <div key={group.schema || "_"} className="mb-2">
-                  {group.schema && (
-                    <p className="px-1 py-0.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                      {group.schema}
-                    </p>
-                  )}
-                  <ul>
-                    {group.tables.map((table) => (
-                      <li key={table.name}>
-                        <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-[13px] hover:bg-neutral-100 dark:hover:bg-neutral-800">
-                          <input
-                            type="checkbox"
-                            checked={schemaTables.includes(table.name)}
-                            onChange={() => toggleTable(table.name)}
-                            data-schema-table={table.name}
-                          />
-                          <span className="min-w-0 flex-1 truncate" title={table.name}>
-                            {table.name}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-neutral-500 dark:text-neutral-400">
-                            {table.columns} 列
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            {!schema.error && schema.data && schema.data.length === 0 && (
+            {schema.fresh && schema.error && <Alert>{schema.error.message}</Alert>}
+            {(!schema.fresh || schema.loading) && <p className="text-xs">正在读取…</p>}
+            {schema.fresh && !schema.error && schema.data && <SchemaTables groups={schema.data} />}
+            {schema.fresh && !schema.error && schema.data && schema.data.length === 0 && (
               <p className="px-1 text-xs text-neutral-500">这条连接上没有表。</p>
             )}
           </div>
@@ -710,16 +519,19 @@ export function ChatView() {
             if (current) toastExecuted(current, report, "AI 提议的写操作已执行");
             // 打开着的表要按写入后的数据重画
             requestRefresh();
-            void decide({ decision: "confirmed", changeId: report.changeId });
+            void decide({ decision: "confirmed", changeId: report.changeId }, card.id);
             void refreshConversations();
           }}
           onClose={() =>
-            void decide({
-              decision: "rejected",
-              reason: cardFailure
-                ? `用户点了执行，但没有成功：${cardFailure}`
-                : "用户关闭了确认卡片，没有执行",
-            })
+            void decide(
+              {
+                decision: "rejected",
+                reason: cardFailure
+                  ? `用户点了执行，但没有成功：${cardFailure}`
+                  : "用户关闭了确认卡片，没有执行",
+              },
+              card.id,
+            )
           }
           onFailed={setCardFailure}
         />
@@ -743,6 +555,85 @@ export function ChatView() {
     </div>
   );
 }
+
+// 输入草稿时不重新生成整个对话列表和表结构树。
+const ConversationList = memo(function ConversationList({
+  listed,
+  onDelete,
+}: {
+  listed: ConversationSummary[];
+  onDelete: (conversation: ConversationSummary) => void;
+}) {
+  const conversationId = useChatStore((state) => state.conversationId);
+  const openConversation = useChatStore((state) => state.openConversation);
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {listed.map((conversation) => (
+        // 删除按钮与打开对话的按钮是并排的两个按钮（按钮里不能再套按钮）
+        <li key={conversation.id} className="relative">
+          <button
+            type="button"
+            onClick={() => void openConversation(conversation.id)}
+            className={`flex w-full items-start gap-1 rounded-md py-1.5 pr-9 pl-2 text-left hover:bg-neutral-200/60 dark:hover:bg-neutral-800 ${
+              conversation.id === conversationId ? "bg-[var(--tint)]" : ""
+            }`}
+            data-chat-conversation={conversation.id}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] text-neutral-800 dark:text-neutral-200">
+                {conversation.title || "（空）"}
+              </span>
+              <span className="block text-[11px] text-neutral-500 dark:text-neutral-400">
+                {conversation.messageCount} 条 · {ago(conversation.updatedAt)}
+              </span>
+            </span>
+          </button>
+          <IconButton
+            label="删除这次对话"
+            icon={Trash2}
+            className="absolute top-1.5 right-1"
+            onClick={() => onDelete(conversation)}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+});
+
+const SchemaTables = memo(function SchemaTables({ groups }: { groups: SchemaGroup[] }) {
+  const schemaTables = useChatStore((state) => state.schemaTables);
+  const toggleTable = useChatStore((state) => state.toggleTable);
+  const selected = new Set(schemaTables);
+  return groups.map((group) => (
+    <div key={group.schema || "_"} className="mb-2">
+      {group.schema && (
+        <p className="px-1 py-0.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+          {group.schema}
+        </p>
+      )}
+      <ul>
+        {group.tables.map((table) => (
+          <li key={table.name}>
+            <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-[13px] hover:bg-neutral-100 dark:hover:bg-neutral-800">
+              <input
+                type="checkbox"
+                checked={selected.has(table.name)}
+                onChange={() => toggleTable(table.name)}
+                data-schema-table={table.name}
+              />
+              <span className="min-w-0 flex-1 truncate" title={table.name}>
+                {table.name}
+              </span>
+              <span className="shrink-0 text-[11px] text-neutral-500 dark:text-neutral-400">
+                {table.columns} 列
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ));
+});
 
 function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   return (
@@ -770,73 +661,230 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
   );
 }
 
-function MessageRow({
-  item,
+function TurnProgress({ other }: { other: boolean }) {
+  const progress = useChatStore((state) => state.progress);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!progress) return null;
+  const labels = {
+    connecting: "正在连接数据库",
+    starting: "正在启动对话",
+    schema: "正在准备上下文",
+    model: "等待模型响应",
+    reasoning: "正在思考",
+    answer: "正在回答",
+    tool: "正在处理工具调用",
+    confirm: "等待写入确认",
+    stopping: "正在停止",
+  };
+  const idle = Math.floor((now - progress.updatedAt) / 1000);
+  return (
+    <div
+      className="flex items-center gap-2 text-xs text-neutral-500 tabular-nums dark:text-neutral-400"
+      data-chat-progress
+    >
+      <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      <span role="status">
+        {other && "其他对话 · "}
+        {labels[progress.phase]}
+      </span>
+      {progress.round > 0 && <span>第 {progress.round} 次请求</span>}
+      <span>{Math.max(0, Math.floor((now - progress.startedAt) / 1000))} 秒</span>
+      {idle >= 15 && progress.phase !== "confirm" && (
+        <span className="text-amber-700 dark:text-amber-400">{idle} 秒没有新进度</span>
+      )}
+    </div>
+  );
+}
+
+/** 流式更新只订阅在消息区。历史记录按需展开，正在输出的文字在一轮结束后才解析 Markdown。 */
+const MessageStream = memo(function MessageStream({
+  connectionId,
+  conversationId,
+  onFollowUp,
+}: {
+  connectionId: string | null;
+  conversationId: string | null;
+  onFollowUp: (prompt: string) => void;
+}) {
+  const messages = useChatStore((state) => state.messages);
+  const details = useChatStore((state) => state.details);
+  const live = useChatStore((state) =>
+    state.liveConversationId === conversationId ? state.live : null,
+  );
+  const hasEarlier = useChatStore((state) => state.hasEarlier);
+  const loadEarlier = useChatStore((state) => state.loadEarlier);
+  const [loading, setLoading] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const before = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    if (before.current !== null) {
+      if (loading) return;
+      node.scrollTop += node.scrollHeight - before.current;
+      before.current = null;
+    } else if (stick.current) node.scrollTop = node.scrollHeight;
+  }, [messages, details, live, loading]);
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={(event) => {
+        const node = event.currentTarget;
+        stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+      }}
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-4 [overflow-anchor:none]"
+      data-chat-stream
+    >
+      {messages.length === 0 && !live?.length ? (
+        <EmptyState onPick={onFollowUp} />
+      ) : (
+        <ul className="mx-auto flex max-w-3xl flex-col gap-3">
+          {hasEarlier && (
+            <li className="text-center">
+              <Button
+                size="sm"
+                disabled={loading}
+                onClick={() => {
+                  before.current = scrollRef.current?.scrollHeight ?? null;
+                  setLoading(true);
+                  void loadEarlier().finally(() => setLoading(false));
+                }}
+              >
+                {loading ? "正在读取…" : "查看更早的消息"}
+              </Button>
+            </li>
+          )}
+          <HistoryRows
+            messages={messages}
+            details={details}
+            conversationId={conversationId}
+            connectionId={connectionId}
+            onFollowUp={onFollowUp}
+          />
+          {live?.map((item) => (
+            <MessageRow
+              key={item.id}
+              item={item}
+              connectionId={connectionId}
+              onFollowUp={onFollowUp}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+});
+
+// 流式片段只更新本轮发生变化的行。向上翻页时，保留原消息对象以复用已解析的 Markdown。
+const HistoryRows = memo(function HistoryRows({
+  messages,
+  details,
+  conversationId,
   connectionId,
   onFollowUp,
 }: {
-  item: Item;
+  messages: StoredMessage[];
+  details: SessionDetail[];
+  conversationId: string | null;
   connectionId: string | null;
   onFollowUp: (prompt: string) => void;
 }) {
-  let body: ReactNode;
-  switch (item.kind) {
-    case "user":
-      return (
+  const extra = new Map(
+    details.filter((d) => d.conversationId === conversationId).map((d) => [d.messageId, d]),
+  );
+  return messages.map((item) => (
+    <MessageRow
+      key={item.id}
+      item={item}
+      detail={extra.get(item.id)}
+      connectionId={connectionId}
+      onFollowUp={onFollowUp}
+    />
+  ));
+});
+
+function Reasoning({ text }: { text: string }) {
+  return (
+    <li>
+      <details className="text-xs text-neutral-500 dark:text-neutral-400">
+        <summary className="cursor-pointer">思考过程</summary>
+        <p className="mt-1 whitespace-pre-wrap border-l-2 border-neutral-200 pl-3 dark:border-neutral-700">
+          {text}
+        </p>
+      </details>
+    </li>
+  );
+}
+
+const MessageRow = memo(function MessageRow({
+  item,
+  detail,
+  connectionId,
+  onFollowUp,
+}: {
+  item: StoredMessage | LiveItem;
+  detail?: SessionDetail;
+  connectionId: string | null;
+  onFollowUp: (prompt: string) => void;
+}) {
+  if ("role" in item && item.role === "user") {
+    return (
+      <>
         <li className="flex justify-end">
           <p className="max-w-[85%] rounded-2xl rounded-br-md bg-[var(--tint)] px-3.5 py-2 text-[13px] leading-6 whitespace-pre-wrap">
             {item.text}
           </p>
         </li>
-      );
-    case "assistant":
-      body = item.text ? (
-        item.note ? (
-          <div className="border-l-2 border-neutral-200 pl-3 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
-            <Markdown text={item.text} connectionId={connectionId} />
-          </div>
-        ) : (
-          <Markdown text={item.text} connectionId={connectionId} onFollowUp={onFollowUp} />
-        )
-      ) : null;
-      break;
-    case "tool":
-      body = (
-        <ToolCard
-          name={item.name}
-          args={item.args}
-          status={item.status}
-          summary={item.summary}
-          outcome={item.outcome}
-          reason={item.reason}
-          connectionId={connectionId}
-          onFollowUp={onFollowUp}
-        />
-      );
-      break;
-    case "notice":
-      return (
-        <li>
-          <p className="text-center text-xs text-neutral-500 dark:text-neutral-400">{item.text}</p>
-        </li>
-      );
-    case "reasoning":
-      return (
-        <li>
-          <details className="text-xs text-neutral-500 dark:text-neutral-400">
-            <summary className="cursor-pointer">思考过程</summary>
-            <p className="mt-1 whitespace-pre-wrap border-l-2 border-neutral-200 pl-3 dark:border-neutral-700">
-              {item.text}
-            </p>
-          </details>
-        </li>
-      );
+        {detail?.reasoning && <Reasoning text={detail.reasoning} />}
+      </>
+    );
   }
-  if (!body) return null;
+  if ("role" in item && item.role === "notice") {
+    return (
+      <li>
+        <p className="text-center text-xs text-neutral-500 dark:text-neutral-400">{item.text}</p>
+      </li>
+    );
+  }
+  if ("kind" in item && item.kind === "reasoning") return <Reasoning text={item.text} />;
+
+  let body: ReactNode;
+  if ("arguments" in item) {
+    body = (
+      <ToolCard
+        name={item.name}
+        args={item.arguments}
+        status={item.status}
+        summary={"summary" in item ? item.summary : undefined}
+        outcome={"outcome" in item ? item.outcome : detail?.outcome}
+        reason={"reason" in item ? item.reason : null}
+        connectionId={connectionId}
+        onFollowUp={onFollowUp}
+      />
+    );
+  } else if (!item.text) {
+    return null;
+  } else if (item.kind === "text" || item.text.length > 32_000) {
+    body = <p className="text-[13px] leading-6 whitespace-pre-wrap wrap-anywhere">{item.text}</p>;
+  } else if (item.kind === "note") {
+    body = (
+      <div className="border-l-2 border-neutral-200 pl-3 text-neutral-500 dark:border-neutral-700 dark:text-neutral-400">
+        <Markdown text={item.text} connectionId={connectionId} />
+      </div>
+    );
+  } else {
+    body = <Markdown text={item.text} connectionId={connectionId} onFollowUp={onFollowUp} />;
+  }
   return (
     <li className="flex items-start gap-2.5">
       <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden />
       <div className="min-w-0 flex-1">{body}</div>
     </li>
   );
-}
+});

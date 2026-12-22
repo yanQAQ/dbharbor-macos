@@ -33,15 +33,34 @@ export type LiveItem =
       reason: string | null;
     };
 
-/**
- * 这一回里说完的一轮。落盘的消息里工具只有一句摘要（行数据不落盘）；完整的结局——
- * 包括结果表格——只留在内存里，直到离开这条连接。重新打开这次对话时看到的仍是摘要。
- */
-export interface SessionTurn {
-  /** 这一轮用户那句话落盘后的编号：界面上从这句话起用内存里的版本。 */
-  userMessageId: number;
-  items: LiveItem[];
+/** 落盘记录之外的临时详情。每条消息仍以数据库里的正文和摘要为准。 */
+export interface SessionDetail {
+  conversationId: string;
+  messageId: number;
+  outcome?: ToolOutcome;
+  reasoning?: string;
 }
+
+interface Progress {
+  startedAt: number;
+  updatedAt: number;
+  round: number;
+  phase:
+    | "connecting"
+    | "starting"
+    | "schema"
+    | "model"
+    | "reasoning"
+    | "answer"
+    | "tool"
+    | "confirm"
+    | "stopping";
+}
+
+const PAGE_SIZE = 60;
+const MAX_DETAILS = 8;
+const MAX_LIVE_ITEMS = 80;
+const MAX_PREVIEW_TEXT = 100_000;
 
 /** 确认卡片正等着用户决定的一份写提议。 */
 export interface AwaitingProposal {
@@ -61,94 +80,123 @@ const statusOf = (outcome: ToolOutcome): ToolStatus =>
         ? "failed"
         : "done";
 
-/** 把后端报的一个事件并进"这一轮到目前为止的样子"。 */
+type ToolItem = Extract<LiveItem, { kind: "tool" }>;
+
+/** 工具编号只在单次模型请求内唯一，下一次请求可能复用。代码块协议可能直接发来 started。 */
 export function applyEvent(live: LiveItem[], event: ChatEvent): LiveItem[] {
-  switch (event.kind) {
-    case "started":
-    case "round":
-    case "proposal_resolved":
-      return live;
-    case "text_delta":
-    case "reasoning_delta": {
-      const kind = event.kind === "text_delta" ? "text" : "reasoning";
-      const last = live.at(-1);
-      if (last && last.kind === kind) {
-        return [...live.slice(0, -1), { ...last, text: last.text + event.text }];
-      }
-      return [...live, { kind, id: nextLiveId++, text: event.text }];
-    }
-    case "tool_announced":
-      return [
-        ...live,
-        {
-          kind: "tool",
-          id: nextLiveId++,
-          callId: event.callId,
-          name: event.name,
-          arguments: null,
-          status: "running",
-          outcome: null,
-          reason: null,
-        },
-      ];
-    case "tool_started":
-      return live.map((item) =>
-        item.kind === "tool" && item.callId === event.callId
-          ? { ...item, arguments: event.arguments }
-          : item,
-      );
-    case "tool_finished":
-      return live.map((item) =>
-        item.kind === "tool" && item.callId === event.callId
-          ? { ...item, status: statusOf(event.outcome), outcome: event.outcome }
-          : item,
-      );
-    case "tool_invalid":
-      return [
-        ...live,
-        {
-          kind: "tool",
-          id: nextLiveId++,
-          callId: event.callId,
-          name: event.name,
-          arguments: null,
-          status: "refused",
-          outcome: null,
-          reason: event.reason,
-        },
-      ];
-    case "awaiting_proposal":
-      return live;
-    case "context":
-      return live;
+  if (event.kind === "text_delta" || event.kind === "reasoning_delta") {
+    const kind = event.kind === "text_delta" ? "text" : "reasoning";
+    const last = live.at(-1);
+    const append = last?.kind === kind;
+    if (append && last.text.length >= MAX_PREVIEW_TEXT) return live;
+    const text = (append ? last.text : "") + event.text;
+    const item: LiveItem = {
+      kind,
+      id: append ? last.id : nextLiveId++,
+      text:
+        text.length > MAX_PREVIEW_TEXT ? text.slice(0, MAX_PREVIEW_TEXT) + "…（预览已截断）" : text,
+    };
+    const items = live.slice(!append && live.length === MAX_LIVE_ITEMS ? 1 : 0);
+    if (append) items[items.length - 1] = item;
+    else items.push(item);
+    return items;
   }
+  if (
+    event.kind !== "tool_started" &&
+    event.kind !== "tool_finished" &&
+    event.kind !== "tool_invalid" &&
+    event.kind !== "tool_announced"
+  )
+    return live;
+
+  const items = [...live];
+  const index = items.findIndex(
+    (item) => item.kind === "tool" && item.callId === event.callId && item.status === "running",
+  );
+  const existing = items[index];
+  if (event.kind === "tool_finished") {
+    if (existing?.kind !== "tool") return live;
+    items[index] = { ...existing, status: statusOf(event.outcome), outcome: event.outcome };
+    let kept = 0;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      if (item?.kind === "tool" && item.outcome && ++kept > MAX_DETAILS) {
+        items[i] = { ...item, outcome: null };
+      }
+    }
+  } else {
+    const item: ToolItem = {
+      kind: "tool",
+      id: existing?.id ?? nextLiveId++,
+      callId: event.callId,
+      name: event.kind === "tool_started" ? event.arguments.tool : event.name,
+      arguments: event.kind === "tool_started" ? event.arguments : null,
+      status: event.kind === "tool_invalid" ? "refused" : "running",
+      outcome: null,
+      reason: event.kind === "tool_invalid" ? event.reason : null,
+    };
+    // 渠道报出名字的顺序不一定是最终执行顺序，按工具实际执行的顺序关联落盘记录。
+    if (existing) items.splice(index, 1);
+    items.push(item);
+  }
+  return items.slice(-MAX_LIVE_ITEMS);
+}
+
+function detailsOf(
+  conversationId: string,
+  messages: StoredMessage[],
+  live: LiveItem[],
+): SessionDetail[] {
+  const details: SessionDetail[] = [];
+  const user = messages[0];
+  let reasoning = "";
+  for (const item of live) {
+    if (item.kind !== "reasoning") continue;
+    if (reasoning) reasoning += "\n";
+    reasoning += item.text.slice(0, MAX_PREVIEW_TEXT - reasoning.length);
+    if (reasoning.length >= MAX_PREVIEW_TEXT) break;
+  }
+  if (user && reasoning)
+    details.push({
+      conversationId,
+      messageId: user.id,
+      reasoning,
+    });
+  const tools = live.filter((item): item is ToolItem => item.kind === "tool");
+  const stored = messages.filter((message) => message.role === "tool");
+  // Channel 与命令返回值可能先后到达。不完整时仅展示落盘的摘要，避免把结果挂到错误的 SQL 上。
+  if (
+    tools.length === stored.length &&
+    tools.every((tool, i) => tool.name === stored[i]?.name && tool.status === stored[i]?.status)
+  ) {
+    stored.forEach((message, index) => {
+      const outcome = tools[index]?.outcome;
+      if (outcome) details.push({ conversationId, messageId: message.id, outcome });
+    });
+  }
+  return details;
 }
 
 interface ChatState {
-  /** 当前对话属于哪条连接。 */
   connectionId: string | null;
-  /** 当前对话；为空表示下一条消息会新开一次对话。 */
   conversationId: string | null;
-  /** 这条连接的对话列表，最近用过的在前。 */
   conversations: ConversationSummary[];
-  /** 当前对话落盘的消息。 */
   messages: StoredMessage[];
-  /** 正在跑的那一轮到目前为止的样子；不在跑时为空。 */
+  hasEarlier: boolean;
+  loadEarlier: () => Promise<void>;
   live: LiveItem[];
-  /** 正在跑的那一轮属于哪次对话：用户中途切到别的对话时，它的内容不跟过去。 */
   liveConversationId: string | null;
   running: boolean;
   turnId: string | null;
+  progress: Progress | null;
   awaiting: AwaitingProposal | null;
   usage: AiDayUsage | null;
   context: ContextReport | null;
   warning: string | null;
-  /** 这一轮没能完成时的原因。 */
   error: string | null;
-  /** 这次带上哪些表的结构。 */
+  retryText: string | null;
   schemaTables: string[];
-  /** 这一回里说完了的几轮，按对话分。只在内存里。 */
-  sessionTurns: Record<string, SessionTurn[]>;
+  details: SessionDetail[];
 
   setConnection: (connectionId: string | null) => Promise<void>;
   refreshConversations: () => Promise<void>;
@@ -157,105 +205,152 @@ interface ChatState {
   deleteConversation: (conversationId: string) => Promise<void>;
   toggleTable: (name: string) => void;
   send: (text: string, provider: ProviderView) => Promise<void>;
-  cancel: () => Promise<void>;
-  decide: (decision: ProposalDecision) => Promise<void>;
+  cancel: () => void;
+  decide: (decision: ProposalDecision, proposalId: string) => Promise<void>;
 }
 
-export const useChatStore = create<ChatState>()((set, get) => {
-  const loadMessages = async (conversationId: string): Promise<void> => {
-    const messages = await ipc.chatMessages(conversationId);
-    // 读回来的时候用户可能已经切走了
-    if (get().conversationId === conversationId) set({ messages });
-  };
+const idle = {
+  running: false,
+  turnId: null,
+  live: [],
+  liveConversationId: null,
+  progress: null,
+  awaiting: null,
+};
+const blank = {
+  conversationId: null,
+  messages: [],
+  hasEarlier: false,
+  context: null,
+  warning: null,
+  error: null,
+  retryText: null,
+};
 
-  /** 离开当前的对话：还开着的确认卡片按"用户没有执行"收场——卡片跟着对话走了，不会再有人决定它。 */
-  const leaveAwaiting = async (): Promise<void> => {
-    const { awaiting, decide } = get();
-    if (awaiting) {
-      await decide({ decision: "rejected", reason: "用户离开了这次对话，没有执行" });
+export const useChatStore = create<ChatState>()((set, get) => {
+  let active: {
+    stop: (immediate: boolean) => void;
+    resume: () => void;
+    userId: number | null;
+  } | null = null;
+  let historyVersion = 0;
+  let listVersion = 0;
+  let earlier: { version: number; first: number; request: Promise<void> } | undefined;
+
+  const loadMessages = async (conversationId: string): Promise<void> => {
+    const version = ++historyVersion;
+    try {
+      const cutoff = get().liveConversationId === conversationId ? active?.userId : null;
+      const page = await ipc.chatMessages(
+        conversationId,
+        PAGE_SIZE + 1,
+        cutoff ? cutoff + 1 : undefined,
+      );
+      if (version !== historyVersion || get().conversationId !== conversationId) return;
+      set({ messages: page.slice(-PAGE_SIZE), hasEarlier: page.length > PAGE_SIZE });
+    } catch (err) {
+      if (version === historyVersion) set({ error: get().error ?? errorMessage(err) });
     }
   };
 
+  const leave = () => {
+    historyVersion++;
+    // 没收到轮次编号时，无法把一个迟到的新对话与当前空白页区分开。
+    if (active && !get().turnId) {
+      active.stop(true);
+      active = null;
+      set(idle);
+    }
+    const { awaiting, decide } = get();
+    if (awaiting)
+      void decide(
+        { decision: "rejected", reason: "用户离开了这次对话，没有执行" },
+        awaiting.proposal.id,
+      );
+  };
+
   return {
+    ...idle,
+    ...blank,
     connectionId: null,
-    conversationId: null,
     conversations: [],
-    messages: [],
-    live: [],
-    liveConversationId: null,
-    running: false,
-    turnId: null,
-    awaiting: null,
     usage: null,
-    context: null,
-    warning: null,
-    error: null,
     schemaTables: [],
-    sessionTurns: {},
+    details: [],
 
     setConnection: async (connectionId) => {
+      active?.stop(true);
+      active = null;
+      historyVersion++;
+      listVersion++;
       set({
+        ...idle,
+        ...blank,
         connectionId,
-        conversationId: null,
-        messages: [],
-        live: [],
-        awaiting: null,
-        error: null,
-        warning: null,
+        conversations: [],
         usage: null,
-        // 勾选的表、留在内存里的结果是另一条连接上的：不带过来
         schemaTables: [],
-        sessionTurns: {},
+        details: [],
       });
-      if (!connectionId) {
-        set({ conversations: [] });
-        return;
-      }
-      // 正在跑的那一轮不跨连接留着：它记的是另一条连接上的对话
-      if (get().running) await get().cancel();
-      const conversations = await ipc.chatConversations(connectionId);
-      if (get().connectionId === connectionId) set({ conversations });
+      await get().refreshConversations();
     },
 
     refreshConversations: async () => {
       const { connectionId } = get();
       if (!connectionId) return;
-      const conversations = await ipc.chatConversations(connectionId);
-      if (get().connectionId === connectionId) set({ conversations });
+      const version = ++listVersion;
+      try {
+        const conversations = await ipc.chatConversations(connectionId);
+        if (version === listVersion) set({ conversations });
+      } catch (err) {
+        if (version === listVersion) set({ error: get().error ?? errorMessage(err) });
+      }
     },
 
     newConversation: () => {
-      void leaveAwaiting();
-      set({
-        conversationId: null,
-        messages: [],
-        awaiting: null,
-        error: null,
-        warning: null,
-        context: null,
-      });
+      leave();
+      set(blank);
     },
 
     openConversation: async (conversationId) => {
-      await leaveAwaiting();
-      set({
-        conversationId,
-        messages: [],
-        awaiting: null,
-        error: null,
-        warning: null,
-        context: null,
-      });
+      if (conversationId === get().conversationId) return;
+      leave();
+      set({ ...blank, conversationId });
       await loadMessages(conversationId);
     },
 
+    loadEarlier: async () => {
+      const { conversationId, messages, hasEarlier } = get();
+      const first = messages[0]?.id;
+      if (!conversationId || !first || !hasEarlier) return;
+      const version = historyVersion;
+      if (earlier?.version === version && earlier.first === first) return earlier.request;
+      const request = ipc
+        .chatMessages(conversationId, PAGE_SIZE + 1, first)
+        .then((page) => {
+          if (version !== historyVersion || get().messages[0]?.id !== first) return;
+          set({
+            messages: [...page.slice(-PAGE_SIZE), ...get().messages],
+            hasEarlier: page.length > PAGE_SIZE,
+          });
+        })
+        .catch((err: unknown) => {
+          if (version === historyVersion) set({ error: errorMessage(err) });
+        });
+      earlier = { version, first, request };
+      try {
+        await request;
+      } finally {
+        if (earlier?.request === request) earlier = undefined;
+      }
+    },
+
     deleteConversation: async (conversationId) => {
+      if (conversationId === get().liveConversationId) throw new Error("请先停止这轮对话再删除");
       await ipc.chatDeleteConversation(conversationId);
-      set((state) => {
-        const sessionTurns = { ...state.sessionTurns };
-        delete sessionTurns[conversationId];
-        return { sessionTurns };
-      });
+      set(({ details }) => ({
+        details: details.filter((item) => item.conversationId !== conversationId),
+      }));
       if (get().conversationId === conversationId) get().newConversation();
       await get().refreshConversations();
     },
@@ -271,142 +366,219 @@ export const useChatStore = create<ChatState>()((set, get) => {
       const { connectionId, conversationId, schemaTables, running } = get();
       const content = text.trim();
       if (!connectionId || !content || running) return;
-      let userMessageId: number | null = null;
-      let stop: "answered" | "cancelled" | null = null;
-      const optimisticId = -Date.now();
+      const startedAt = Date.now();
+      const optimisticId = -startedAt;
+      let owner = conversationId;
+      let turnId: string | null = null;
+      let stopping = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let interrupt!: (reason: string | null) => void;
+      const interrupted = new Promise<string | null>((resolve) => {
+        interrupt = resolve;
+      });
+      const stopBackend = () => {
+        if (turnId) void ipc.chatCancel(turnId).catch(() => {});
+        const card = get().awaiting;
+        if (card?.turnId === turnId) void ipc.safetyDiscard(card.proposal.id).catch(() => {});
+      };
+      const stop = (immediate: boolean) => {
+        if (immediate || !turnId) {
+          stopping = true;
+          stopBackend();
+          interrupt(null);
+        } else if (!stopping) {
+          stopping = true;
+          stopBackend();
+          if (timer !== undefined) clearTimeout(timer);
+          timer = setTimeout(
+            () => interrupt("停止请求未收到回复。请在变更历史中核对已确认的写入。"),
+            3000,
+          );
+          const progress = get().progress;
+          if (progress) set({ awaiting: null, progress: { ...progress, phase: "stopping" } });
+        }
+      };
+      const run = {
+        stop,
+        resume: () => set({ progress: update("tool") }),
+        userId: null as number | null,
+      };
+      active = run;
+      // 只有收到新事件才续期。等待用户确认按提议有效期计算，不占用渠道超时。
+      const update = (
+        phase: Progress["phase"],
+        round = get().progress?.round ?? 0,
+        wait = Math.max(60, provider.timeoutSecs + 15) * 1000,
+      ) => {
+        if (timer !== undefined) clearTimeout(timer);
+        timer = setTimeout(() => {
+          stopping = true;
+          stopBackend();
+          interrupt(
+            "长时间没有收到进度，已请求停止。请检查连接和渠道，已确认的写入请到变更历史核对。",
+          );
+        }, wait);
+        return { startedAt, updatedAt: Date.now(), round, phase };
+      };
+      historyVersion++;
       set({
+        ...idle,
         running: true,
-        live: [],
-        awaiting: null,
+        liveConversationId: owner,
+        progress: update("connecting", 0, 90_000),
         error: null,
         warning: null,
-        turnId: null,
-        // 先把用户这句话摆上去；一轮结束后以落盘的消息为准
+        retryText: null,
         messages: [
           ...get().messages,
-          { role: "user", id: optimisticId, text: content, createdAt: Date.now() },
+          { role: "user", id: optimisticId, text: content, createdAt: startedAt },
         ],
       });
-      try {
-        // 连接没打开就先打开（与 SQL 编辑器同一个办法：已打开的不重连）；打不开这一轮就不开始
+      const receive = (event: ChatEvent) => {
+        if (active !== run || stopping) {
+          if (event.kind === "started") void ipc.chatCancel(event.turnId).catch(() => {});
+          if (event.kind === "awaiting_proposal")
+            void ipc.safetyDiscard(event.proposal.id).catch(() => {});
+          return;
+        }
+        switch (event.kind) {
+          case "started":
+            owner = event.conversationId;
+            turnId = event.turnId;
+            run.userId = event.userMessageId;
+            set({
+              conversationId: owner,
+              turnId,
+              liveConversationId: owner,
+              progress: update("schema"),
+              messages: get().messages.map((message) =>
+                message.id === optimisticId ? { ...message, id: event.userMessageId } : message,
+              ),
+            });
+            void get().refreshConversations();
+            return;
+          case "round":
+            set({ progress: update("model", event.round) });
+            return;
+          case "awaiting_proposal":
+            if (!turnId || get().conversationId !== owner) {
+              stop(false);
+              return;
+            }
+            set({
+              awaiting: { turnId, callId: event.callId, proposal: event.proposal },
+              progress: update(
+                "confirm",
+                undefined,
+                Math.max(0, event.proposal.expiresAt - Date.now()) + 15_000,
+              ),
+            });
+            return;
+          case "proposal_resolved":
+            set({ awaiting: null, progress: update("tool") });
+            return;
+          case "context":
+            set({ context: event.context });
+            return;
+          default:
+            set({
+              live: applyEvent(get().live, event),
+              progress: update(
+                event.kind === "text_delta"
+                  ? "answer"
+                  : event.kind === "reasoning_delta"
+                    ? "reasoning"
+                    : "tool",
+              ),
+            });
+        }
+      };
+      const request = async () => {
         await ensureConnected(connectionId);
-        const outcome = await ipc.chatSend(
+        if (active !== run || stopping) return null;
+        set({ progress: update("starting", 0, 90_000) });
+        return ipc.chatSend(
           { conversationId, connectionId, providerId: provider.id, text: content, schemaTables },
-          (event) => {
-            if (event.kind === "started") {
-              userMessageId = event.userMessageId;
-              set({
-                conversationId: event.conversationId,
-                turnId: event.turnId,
-                liveConversationId: event.conversationId,
-              });
-              return;
-            }
-            if (event.kind === "awaiting_proposal") {
-              set({
-                awaiting: {
-                  turnId: get().turnId ?? "",
-                  callId: event.callId,
-                  proposal: event.proposal,
-                },
-              });
-              return;
-            }
-            if (event.kind === "proposal_resolved") {
-              // 提议有了结局（或者过期了）：卡片收起
-              set({ awaiting: null });
-              return;
-            }
-            if (event.kind === "context") {
-              set({ context: event.context });
-              return;
-            }
-            set((state) => ({ live: applyEvent(state.live, event) }));
-          },
+          receive,
         );
-        stop = outcome.stop;
-        set({
-          usage: outcome.usage ?? get().usage,
-          context: outcome.context,
-          warning: outcome.warning,
-        });
-      } catch (err) {
-        set({ error: errorMessage(err) });
-      } finally {
-        // 不管成没成，都以落盘的为准重新读一遍；再读一遍对话列表（标题、条数可能变了）。
-        // 读完之前这一轮还算在跑：这中间不能再发下一句，读回来的东西也不会盖到它上面
-        const current = get();
-        // 这一轮没等到决定就结束了：卡片上那份提议叫闸门作废，不留一个还能被确认的
-        if (current.awaiting) {
-          void ipc.safetyDiscard(current.awaiting.proposal.id).catch(() => {});
+      };
+      let failure: string | null = null;
+      let completed: Partial<ChatState> | null = null;
+      try {
+        const outcome = await Promise.race([request(), interrupted]);
+        if (active !== run) return;
+        if (!outcome || typeof outcome === "string") {
+          failure = outcome;
+          return;
         }
-        const { connectionId: owner, conversationId: ownerConversation } = current;
-        let reloaded: { messages: StoredMessage[]; conversations: ConversationSummary[] } | null =
-          null;
-        if (owner && ownerConversation) {
-          try {
-            const [messages, conversations] = await Promise.all([
-              ipc.chatMessages(ownerConversation),
-              ipc.chatConversations(owner),
-            ]);
-            reloaded = { messages, conversations };
-          } catch (err) {
-            set({ error: errorMessage(err) });
-          }
-        }
+        owner = outcome.conversationId;
         const now = get();
-        // 说完了的那一轮：完整的结局留在内存里（落盘的只有摘要）。没说完的以落盘的为准
-        const finished: SessionTurn | null =
-          stop === "answered" && userMessageId !== null && current.live.length > 0
-            ? { userMessageId, items: current.live }
-            : null;
-        const sessionTurns =
-          finished && ownerConversation
-            ? {
-                ...now.sessionTurns,
-                [ownerConversation]: [...(now.sessionTurns[ownerConversation] ?? []), finished],
-              }
-            : now.sessionTurns;
-        // 这一轮根本没开始（没落盘）：摆上去的那句话撤回来
-        const messages =
-          reloaded && now.conversationId === ownerConversation
-            ? reloaded.messages
-            : userMessageId === null
-              ? now.messages.filter((message) => message.id !== optimisticId)
-              : now.messages;
-        set({
-          running: false,
-          live: [],
-          liveConversationId: null,
-          awaiting: null,
-          sessionTurns,
-          messages,
-          ...(reloaded && now.connectionId === owner
-            ? { conversations: reloaded.conversations }
-            : {}),
-        });
-      }
-    },
-
-    cancel: async () => {
-      const { turnId } = get();
-      if (!turnId) return;
-      try {
-        await ipc.chatCancel(turnId);
+        const shown =
+          now.conversationId === owner || (!turnId && now.conversationId === conversationId);
+        const first = outcome.messages[0]?.id;
+        const details = detailsOf(owner, outcome.messages, now.live);
+        completed = {
+          usage: outcome.usage ?? now.usage,
+          details: details.length ? [...now.details, ...details].slice(-MAX_DETAILS) : now.details,
+        };
+        if (shown) {
+          historyVersion++;
+          const messages = [
+            ...now.messages.filter((m) => m.id !== optimisticId && (!first || m.id < first)),
+            ...outcome.messages,
+          ];
+          completed = {
+            ...completed,
+            conversationId: owner,
+            messages: messages.slice(-PAGE_SIZE),
+            hasEarlier: now.hasEarlier || messages.length > PAGE_SIZE,
+            retryText: outcome.stop === "cancelled" ? content : null,
+            context: outcome.context,
+            warning: outcome.warning,
+          };
+        }
       } catch (err) {
-        set({ error: errorMessage(err) });
+        failure = errorMessage(err);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (active === run) {
+          active = null;
+          const now = get();
+          if (now.awaiting) void ipc.safetyDiscard(now.awaiting.proposal.id).catch(() => {});
+          const shown = now.conversationId === owner;
+          // 一次替换临时预览和落盘消息，避免订阅者短暂看到两份回答。
+          set({
+            ...idle,
+            ...completed,
+            ...(shown && !completed
+              ? {
+                  error: failure,
+                  retryText: content,
+                  messages: now.messages.filter((m) => m.id !== optimisticId),
+                }
+              : {}),
+          });
+          // 刷新记录不能阻塞下一轮。失败时再读历史，成功时直接用命令返回的落盘记录。
+          if (shown && !completed && owner) void loadMessages(owner);
+          void get().refreshConversations();
+        }
       }
     },
 
-    decide: async (decision) => {
-      const { turnId, awaiting } = get();
-      if (!turnId || !awaiting) return;
+    cancel: () => active?.stop(false),
+
+    decide: async (decision, proposalId) => {
+      const { awaiting } = get();
+      if (!awaiting || awaiting.proposal.id !== proposalId) return;
       set({ awaiting: null });
+      active?.resume();
       try {
-        await ipc.chatDecide(turnId, decision);
+        await ipc.chatDecide(awaiting.turnId, decision);
       } catch (err) {
-        // 提议已经不在等待了（过期、这一轮已结束）：如实告诉用户，别的什么都不做
-        set({ error: errorMessage(err) });
+        if (get().turnId === awaiting.turnId) {
+          set({ error: errorMessage(err) });
+          get().cancel();
+        }
       }
     },
   };

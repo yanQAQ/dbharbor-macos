@@ -1,3 +1,4 @@
+import { useChatStore } from "@/stores/chat";
 import { useUpdates } from "@/stores/updates";
 import { ActivityCenter } from "@/features/jobs/Activity";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -63,6 +64,9 @@ function versionLabel(info: AppInfo | null): string {
 export function StatusBar() {
   const info = useUiStore((state) => state.appInfo);
   const error = useUiStore((state) => state.appInfoError);
+  const inChat = useUiStore((state) => state.activeView === "ai");
+  const chatRunning = useChatStore((state) => state.running);
+  const awaiting = useChatStore((state) => !!state.awaiting);
   const count = useWorkspaceStore((s) => s.tabs.length);
   const locale = useUiStore((state) => state.locale);
   const navigate = useUiStore((state) => state.navigate);
@@ -81,6 +85,29 @@ export function StatusBar() {
         {status.text}
       </span>
       <ActivityCenter />
+      {!inChat && chatRunning && (
+        <button
+          type="button"
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 hover:underline",
+            awaiting && "text-amber-700 dark:text-amber-300",
+          )}
+          onClick={() => {
+            const chat = useChatStore.getState();
+            if (chat.liveConversationId) void chat.openConversation(chat.liveConversationId);
+            navigate("ai");
+          }}
+          data-chat-return
+        >
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              awaiting ? "bg-amber-500" : "animate-pulse bg-brand",
+            )}
+          />
+          {translate(locale, awaiting ? "status.chatConfirm" : "status.chatRunning")}
+        </button>
+      )}
       {count > 0 && (
         <button onClick={() => navigate("connections")} className="hover:underline">
           {translate(locale, "nav.open")} · {count}

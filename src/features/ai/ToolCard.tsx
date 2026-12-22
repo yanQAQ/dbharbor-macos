@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   ChevronRight,
   Download,
+  ExternalLink,
   LoaderCircle,
   ShieldCheck,
 } from "@/components/ui/icons";
@@ -11,13 +12,15 @@ import { Button } from "@/components/ui/Button";
 import { ExportDialog } from "@/features/editor/ExportDialog";
 import { ResultGrid } from "@/features/editor/ResultGrid";
 import { undoChange } from "@/features/safety/undo";
+import { useEditorStore } from "@/stores/editor";
+import { useUiStore } from "@/stores/ui";
 import { cn } from "@/lib/cn";
 import type { ToolArguments, ToolOutcome, ToolStatus } from "@/lib/types";
 import { TOUCHES_DATA, TOOL_STATUS_LABEL, toolLabel } from "./labels";
 
 /** 一次工具调用的卡片：调了什么、结局如何、带回的结果。落盘的消息只有一句摘要；
  * 正在跑的那一轮里有完整的结局（可能带着行数据，给人看）。 */
-export function ToolCard({
+export const ToolCard = memo(function ToolCard({
   name,
   args,
   status,
@@ -61,7 +64,7 @@ export function ToolCard({
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           返回 {outcome.rows.rows.length} 行、{outcome.rows.columns.length} 列 · {outcome.elapsedMs}{" "}
           ms
-          {outcome.rows.truncated && " · 已按行数上限截断"}
+          {outcome.rows.truncated && " · 已按行数或大小上限截断"}
           {outcome.clipped && " · 过长的单元格已截断"}
         </p>
         <div className="h-56 rounded-md border border-neutral-200 dark:border-neutral-800">
@@ -198,9 +201,24 @@ export function ToolCard({
       </div>
       <div className="space-y-2 px-2.5 pb-2 text-[13px] leading-5">
         {sql && expanded && (
-          <pre className="overflow-x-auto rounded bg-white p-2 font-mono text-xs leading-5 dark:bg-neutral-950">
-            <code>{sql}</code>
-          </pre>
+          <div>
+            <pre className="overflow-x-auto rounded bg-white p-2 font-mono text-xs leading-5 dark:bg-neutral-950">
+              <code>{sql}</code>
+            </pre>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!connectionId}
+              data-tool-open-sql
+              onClick={() => {
+                useEditorStore.getState().addTab({ sql, connectionId, title: "来自 AI 助手" });
+                useUiStore.getState().navigate("editor");
+              }}
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+              在编辑器中打开
+            </Button>
+          </div>
         )}
         {body}
       </div>
@@ -213,4 +231,4 @@ export function ToolCard({
       )}
     </div>
   );
-}
+});

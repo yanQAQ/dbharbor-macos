@@ -20,6 +20,8 @@
   "status.enginePreviewTitle": "La aplicación de escritorio usa el motor nativo de Rust",
   "status.engineReady": "Motor local listo",
   "status.dataDir": "Directorio de datos · ",
+  "status.chatRunning": "Chat con IA en curso",
+  "status.chatConfirm": "Escritura de IA pendiente de aprobación",
   "status.pendingSuffix": "cambios pendientes",
   "status.pendingTitle": "Hay cambios pendientes. Haz clic para volver a Conexiones.",
   "status.help": "Ayuda",

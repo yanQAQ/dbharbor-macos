@@ -135,7 +135,7 @@ impl ToolOutcome {
                     rows.columns.len()
                 );
                 if rows.truncated {
-                    text.push_str("；结果超过行数上限，只带回了一部分");
+                    text.push_str("；结果超过行数或大小上限，预览已截断");
                 }
                 if *clipped {
                     text.push_str("；有些单元格太长，已截断");

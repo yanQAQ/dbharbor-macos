@@ -20,6 +20,8 @@
   "status.enginePreviewTitle": "L’application de bureau utilise le moteur natif Rust",
   "status.engineReady": "Moteur local prêt",
   "status.dataDir": "Dossier de données · ",
+  "status.chatRunning": "Discussion IA en cours",
+  "status.chatConfirm": "Écriture IA à confirmer",
   "status.pendingSuffix": "modifications en attente",
   "status.pendingTitle": "Modifications en attente. Cliquez pour revenir aux connexions.",
   "status.help": "Aide",

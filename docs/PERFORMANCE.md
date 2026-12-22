@@ -195,3 +195,26 @@ scripts/db-fixtures.sh run python3 scripts/benchmark-network.py --release --rows
 ```sh
 scripts/db-fixtures.sh run cargo test --manifest-path src-tauri/Cargo.toml --lib benchmark_postgres_er_100_tables -- --ignored --nocapture
 ```
+
+## 10. 长对话、SQL 补全和首页加载
+
+本机环境为 Apple M1、16 GB、macOS 26.5。两项耗时测试都在同一进程内用相同输入先跑原路径再跑新路径，预热 1 次，记录后续 5 次的中位数。数据由测试生成。
+
+| 操作                                   |    优化前 |   优化后 | 耗时降幅 |
+| -------------------------------------- | --------: | -------: | -------: |
+| 3,000 轮对话中准备一次追问的上下文     | 35.316 ms | 0.425 ms |    98.8% |
+| 同一模式下 3,000 张表首次构建 SQL 补全 | 999.90 ms | 23.91 ms |    97.6% |
+
+- **历史回放**使用 Rust Release 测试程序和临时 SQLite 库。每轮包含问题、过程说明、工具记录和 4,096 字节的 ASCII 回答，合计 12,000 条消息。消息预算为 32,768 个估算 token。原路径读取全部记录再裁剪，新路径倒序读取到第一轮放不下为止，通过用户消息索引统计省略轮数。两条路径都保留最近 23 轮，逐轮断言消息和省略数相同。计时不含建库、建索引、远程请求或界面渲染。旧库首次打开时会补建索引。
+- **SQL 补全**使用 Node.js 20.13.1 和 CodeMirror 的 PostgreSQL 方言，每张表 4 列。计时包含整理表和列、构建语言扩展。脚本核对全部表和列，并检查相同快照的第二次调用复用同一扩展。切换默认模式、方言和结构快照由 `pnpm cache:check` 另行验证。计时不含数据库读取、编辑器挂载或绘制。
+- **首页加载**在上述对话改动完成后，用 Vite 6.4.6 的生产构建对比拆分编辑器前后的 JS。入口从 2,014.81 kB 降至 1,229.63 kB（减少 39.0%），gzip 后从 610.97 kB 降至 372.21 kB。首次打开 SQL 编辑器时再加载 591.23 kB 的模块，包含 CodeMirror 和四种格式化方言。上述数字衡量构建体积，实际启动和首次进入编辑器的耗时需要单独测量。
+
+在仓库根目录复测，无需运行数据库服务或配置模型凭据。
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --release benchmark_chat_history_replay -- --ignored --nocapture
+node scripts/benchmark-editor.mjs
+pnpm cache:check
+pnpm chat:check
+pnpm build
+```

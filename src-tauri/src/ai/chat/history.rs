@@ -386,6 +386,12 @@ impl ChatHistory {
             })
             .map_err(|err| unavailable(format!("chat.db 里的 {table} 读不出来：{err}")))?;
         }
+        // 旧库也可补建。统计被裁掉的轮数只需数用户消息，不再逐条读取旧正文。
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS messages_by_turn \
+             ON messages (conversation_id, id) WHERE role = 'user'",
+        )
+        .map_err(unavailable)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -529,16 +535,26 @@ impl ChatHistory {
 
     /// 一次对话的全部消息，按先后次序。
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<StoredMessage>, AppError> {
+        self.message_range(conversation_id, 0, None, None)
+    }
+
+    pub(super) fn message_range(
+        &self,
+        conversation_id: &str,
+        since: i64,
+        before: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<Vec<StoredMessage>, AppError> {
         check_id(conversation_id)?;
         self.with(|conn| {
             let mut stmt = conn
                 .prepare(
                     "SELECT id, role, kind, text, tool, arguments, status, summary, created_at \
-                     FROM messages WHERE conversation_id = ?1 ORDER BY id",
+                     FROM messages WHERE conversation_id = ?1 AND id > ?2 AND id < ?3 ORDER BY id DESC LIMIT ?4",
                 )
                 .map_err(unavailable)?;
             let rows = stmt
-                .query_map(params![conversation_id], |row| {
+                .query_map(params![conversation_id, since, before.unwrap_or(i64::MAX), limit.map(i64::from).unwrap_or(-1)], |row| {
                     Ok((
                         row.get::<_, i64>(0)?,
                         row.get::<_, String>(1)?,
@@ -552,7 +568,7 @@ impl ChatHistory {
                     ))
                 })
                 .map_err(unavailable)?;
-            rows.map(|row| {
+            let mut page = rows.map(|row| {
                 let (id, role, kind, text, tool, arguments, status, summary, created_at) =
                     row.map_err(unavailable)?;
                 stored(
@@ -567,7 +583,66 @@ impl ChatHistory {
                     millis(created_at),
                 )
             })
-            .collect::<Result<Vec<_>, AppError>>()
+            .collect::<Result<Vec<_>, AppError>>()?;
+            page.reverse();
+            Ok(page)
+        })
+    }
+
+    /// 倒序读取当前问题之前的完整轮次。回调拒绝一轮时停止读取正文，返回省略的总轮数。
+    /// 只需要最终回答和未完成轮次的只读次数，工具参数、摘要、错误和过程说明都不取。
+    pub(super) fn visit_recent_turns(
+        &self,
+        conversation_id: &str,
+        before: i64,
+        mut accept: impl FnMut(String, Option<String>, usize) -> bool,
+    ) -> Result<usize, AppError> {
+        check_id(conversation_id)?;
+        self.with(|conn| {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT id, role, coalesce(text, '') FROM messages \
+                     WHERE conversation_id = ?1 AND id > 0 AND id < ?2 AND (\
+                         role = 'user' OR (role = 'assistant' AND kind = 'answer') OR \
+                         (role = 'tool' AND tool = ?3 AND status = 'done')\
+                     ) ORDER BY id DESC",
+                )
+                .map_err(unavailable)?;
+            let mut rows = stmt
+                .query(params![conversation_id, before, super::tools::READONLY_SQL])
+                .map_err(unavailable)?;
+            let mut answer = None;
+            let mut reads = 0;
+            while let Some(row) = rows.next().map_err(unavailable)? {
+                let role = row
+                    .get_ref(1)
+                    .map_err(unavailable)?
+                    .as_str()
+                    .map_err(unavailable)?;
+                match role {
+                    "user" => {
+                        if !accept(row.get(2).map_err(unavailable)?, answer.take(), reads) {
+                            let id: i64 = row.get(0).map_err(unavailable)?;
+                            return conn
+                                .query_row(
+                                    "SELECT count(*) FROM messages WHERE conversation_id = ?1 \
+                                     AND role = 'user' AND id > 0 AND id <= ?2",
+                                    params![conversation_id, id],
+                                    |row| row.get::<_, i64>(0),
+                                )
+                                .map(|count| count as usize)
+                                .map_err(unavailable);
+                        }
+                        reads = 0;
+                    }
+                    "assistant" if answer.is_none() => {
+                        answer = Some(row.get(2).map_err(unavailable)?)
+                    }
+                    "tool" => reads += 1,
+                    _ => {}
+                }
+            }
+            Ok(0)
         })
     }
 
@@ -576,19 +651,43 @@ impl ChatHistory {
         &self,
         connection_id: Option<&str>,
     ) -> Result<Vec<ConversationSummary>, AppError> {
-        let list = |conn: &Connection,
-                    clause: &str,
-                    ids: &[&str]|
-         -> Result<Vec<ConversationSummary>, AppError> {
+        self.list(connection_id, None)
+    }
+
+    fn list(
+        &self,
+        connection_id: Option<&str>,
+        pattern: Option<&str>,
+    ) -> Result<Vec<ConversationSummary>, AppError> {
+        // 先按连接筛选，命中一条消息就可结束该对话的搜索。只为匹配的对话统计条数。
+        let mut filters = Vec::new();
+        let mut values = Vec::new();
+        if let Some(id) = connection_id {
+            filters.push("c.connection_id = ?");
+            values.push(id);
+        }
+        if let Some(pattern) = pattern {
+            filters.push(
+                "EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id \
+                 AND m.role IN ('user', 'assistant') AND m.text LIKE ? ESCAPE '\\')",
+            );
+            values.push(pattern);
+        }
+        let clause = if filters.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", filters.join(" AND "))
+        };
+        self.with(|conn| {
             let mut stmt = conn
-                .prepare(&format!(
+                .prepare_cached(&format!(
                     "SELECT c.id, c.connection_id, c.title, c.created_at, c.updated_at, \
                      (SELECT count(*) FROM messages m WHERE m.conversation_id = c.id) \
                      FROM conversations c {clause} ORDER BY c.updated_at DESC, c.rowid DESC"
                 ))
                 .map_err(unavailable)?;
             let rows = stmt
-                .query_map(rusqlite::params_from_iter(ids), |row| {
+                .query_map(rusqlite::params_from_iter(values), |row| {
                     Ok(ConversationSummary {
                         id: row.get(0)?,
                         connection_id: row.get(1)?,
@@ -600,10 +699,6 @@ impl ChatHistory {
                 })
                 .map_err(unavailable)?;
             rows.map(|row| row.map_err(unavailable)).collect()
-        };
-        self.with(|conn| match connection_id {
-            Some(id) => list(conn, "WHERE c.connection_id = ?1", &[id]),
-            None => list(conn, "", &[]),
         })
     }
 
@@ -620,26 +715,8 @@ impl ChatHistory {
         if query.chars().count() > MAX_QUERY_CHARS {
             return Err(invalid(format!("搜索词最多 {MAX_QUERY_CHARS} 个字符")));
         }
-        // 先找出含这个词的对话，再按列表的次序排
         let pattern = format!("%{}%", escape_like(query));
-        let mut ids: Vec<String> = self.with(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT DISTINCT conversation_id FROM messages \
-                     WHERE role IN ('user', 'assistant') AND text LIKE ?1 ESCAPE '\\' ORDER BY conversation_id",
-                )
-                .map_err(unavailable)?;
-            let rows = stmt
-                .query_map(params![pattern], |row| row.get::<_, String>(0))
-                .map_err(unavailable)?;
-            rows.map(|row| row.map_err(unavailable)).collect()
-        })?;
-        ids.sort();
-        Ok(self
-            .conversations(connection_id)?
-            .into_iter()
-            .filter(|summary| ids.binary_search(&summary.id).is_ok())
-            .collect())
+        self.list(connection_id, Some(&pattern))
     }
 
     /// 删掉一次对话（连同它的全部消息）。
@@ -886,6 +963,35 @@ mod tests {
     }
 
     /// 消息原样写进去再读出来；对话列表按最近用过的次序。
+    #[test]
+    fn pages_are_stable_when_another_message_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = open(dir.path());
+        let id = history.begin("a", "对话").unwrap();
+        let other = history.begin("b", "其他对话").unwrap();
+        for text in ["1", "2", "3", "4"] {
+            history.append(&id, &NewMessage::User { text }).unwrap();
+            history.append(&other, &NewMessage::User { text }).unwrap();
+        }
+        let all = history.messages(&id).unwrap();
+        let recent = history.message_range(&id, 0, None, Some(2)).unwrap();
+        assert_eq!(recent, all[2..]);
+        history
+            .append(&id, &NewMessage::User { text: "5" })
+            .unwrap();
+        let earlier = history
+            .message_range(&id, 0, Some(recent[0].id()), Some(2))
+            .unwrap();
+        assert_eq!(earlier, all[..2]);
+        assert_eq!(
+            history
+                .message_range(&id, recent[1].id(), None, None)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn messages_round_trip() {
         let dir = tempfile::tempdir().unwrap();

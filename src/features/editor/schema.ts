@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { ipc } from "@/lib/ipc";
 import { useSessionQuery } from "@/lib/useSessionQuery";
 import type { WorkspaceTab } from "@/stores/workspace";
@@ -11,5 +12,9 @@ export function useSchema(tab: WorkspaceTab | undefined) {
   const { data: current } = useSessionQuery(tab?.cache.defaults, "default", () =>
     ipc.editorDefaultSchema(tab!.connectionId),
   );
-  return { schema, defaultSchema: current ?? (schema ? defaultSchemaOf(schema) : null) };
+  const defaultSchema = useMemo(
+    () => current ?? (schema ? defaultSchemaOf(schema) : null),
+    [current, schema],
+  );
+  return { schema, defaultSchema };
 }

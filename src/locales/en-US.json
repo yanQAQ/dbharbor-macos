@@ -20,6 +20,8 @@
   "status.enginePreviewTitle": "Connects to the native Rust engine when running inside Tauri",
   "status.engineReady": "Local engine ready",
   "status.dataDir": "Data directory: ",
+  "status.chatRunning": "AI chat in progress",
+  "status.chatConfirm": "AI write awaiting approval",
   "status.pendingSuffix": "pending edits",
   "status.pendingTitle": "Click to return to your pending edits in Connections",
   "status.help": "Help",

@@ -24,6 +24,7 @@ import type {
 export type ChatMockApi = Pick<
   IpcApi,
   | "chatSend"
+  | "chatTakeInterrupted"
   | "chatDecide"
   | "chatCancel"
   | "chatConversations"
@@ -548,6 +549,7 @@ export function createChatMock(context: ChatMockContext): ChatMockApi {
   };
 
   return {
+    chatTakeInterrupted: async () => null,
     chatSend: (input, onEvent) => runTurn(input, onEvent),
 
     chatDecide: async (turnId, decision) => {
@@ -586,9 +588,13 @@ export function createChatMock(context: ChatMockContext): ChatMockApi {
         )
         .map(toSummary);
     },
-    chatMessages: async (conversationId) => {
+    chatMessages: async (conversationId, limit, beforeId) => {
       await delay(40);
-      return [...findConversation(conversationId).messages];
+      const messages = findConversation(conversationId).messages;
+      if (limit === undefined) return [...messages];
+      return messages
+        .filter((m) => beforeId === undefined || m.id < beforeId)
+        .slice(-Math.max(1, Math.min(limit, 200)));
     },
     chatDeleteConversation: async (conversationId) => {
       await delay(40);

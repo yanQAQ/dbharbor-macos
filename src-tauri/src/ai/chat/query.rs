@@ -49,7 +49,8 @@ fn kind_label(kind: ObjectKind) -> &'static str {
 }
 
 /// 这一轮的来历：工具的审计要记它是哪次对话、哪条连接上做的。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TurnContext {
     pub conversation_id: String,
     pub connection_id: String,
@@ -623,7 +624,7 @@ impl Tools {
             Some(&shown),
             None,
             Some(rows.rows.len() as u64),
-            false,
+            rows.truncated,
         )?;
         Ok(Executed {
             for_model: json!({
@@ -641,31 +642,36 @@ impl Tools {
     }
 }
 
-/// 交给界面（以及导出）的行：过长的单元格截到上限。返回新的行，以及有没有截断过。
-pub(crate) fn clip_for_ui(rows: RawRows) -> (RawRows, bool) {
+/// 单元格上限之外，按 UTF-8 大小加每格开销估算整张预览的体积，避免宽表通过 IPC 放大内存占用。
+const MAX_PREVIEW_BYTES: usize = 2 << 20;
+
+pub(crate) fn clip_for_ui(mut rows: RawRows) -> (RawRows, bool) {
     let mut clipped = false;
-    let rows = RawRows {
-        columns: rows.columns,
-        truncated: rows.truncated,
-        rows: rows
-            .rows
-            .into_iter()
-            .map(|row| {
-                row.into_iter()
-                    .map(|cell| match &cell.value {
-                        Some(value) if value.chars().count() > MAX_CELL_CHARS_FOR_UI => {
-                            clipped = true;
-                            DbCell {
-                                kind: cell.kind,
-                                value: Some(clip_text(value, MAX_CELL_CHARS_FOR_UI)),
-                            }
-                        }
-                        _ => cell,
-                    })
-                    .collect()
-            })
-            .collect(),
-    };
+    let mut remaining = MAX_PREVIEW_BYTES;
+    for (index, row) in rows.rows.iter_mut().enumerate() {
+        let mut size = 0;
+        let mut row_clipped = false;
+        for cell in row {
+            if let Some(value) = &mut cell.value {
+                if value.chars().nth(MAX_CELL_CHARS_FOR_UI).is_some() {
+                    *value = clip_text(value, MAX_CELL_CHARS_FOR_UI);
+                    row_clipped = true;
+                }
+                size += value.len();
+            }
+            size += 48;
+            if size > remaining {
+                break;
+            }
+        }
+        if size > remaining {
+            rows.rows.truncate(index);
+            rows.truncated = true;
+            break;
+        }
+        remaining -= size;
+        clipped |= row_clipped;
+    }
     (rows, clipped)
 }
 
@@ -864,6 +870,18 @@ mod tests {
         let (rows, clipped) = clip_for_ui(rows);
         assert!(!clipped);
         assert_eq!(rows.rows[0][0].value.as_deref(), Some("都在上限内"));
+    }
+
+    #[test]
+    fn wide_results_keep_only_complete_rows() {
+        let wide = vec![text(&"界".repeat(2000)); 200];
+        let (rows, clipped) = clip_for_ui(rows_of(vec![wide.clone(), wide]));
+        assert!(!clipped && rows.truncated);
+        assert_eq!(rows.rows.len(), 1);
+        assert_eq!(rows.rows[0].len(), 200);
+        let model: Value = serde_json::from_str(&rows_for_model(&rows)).unwrap();
+        assert_eq!(model["rowCount"], 1);
+        assert_eq!(model["truncated"], true);
     }
 
     /// 分级这一道关：只放行恰好一句、纯粹是读的语句。其余的原因要能让模型知道该怎么改。

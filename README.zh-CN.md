@@ -10,7 +10,8 @@
 </p>
 <p align="center">
   <a href="https://yanqaq.github.io/dbharbor-macos/">官网</a> ·
-  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0">下载 v1.2.0</a> ·
+  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0">Mac v1.2.0</a> ·
+  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1">Windows x64 预览版</a> ·
   <a href="https://yanqaq.github.io/dbharbor-macos/demo/">在线体验</a> ·
   <a href="docs/USER_MANUAL.md">使用手册</a> ·
   <a href="LICENSE">MIT</a>
@@ -23,7 +24,13 @@
 
 ## 在 Windows 上使用
 
-Windows 10/11 x64 支持从源码构建。v1.2.0 的 DMG 仅用于 Mac。可在 Windows 上按下方步骤构建，或从本仓库 [Windows 工作流](.github/workflows/windows.yml) 成功运行的产物 `DBHarbor-windows-x64` 中解压并运行 `*-setup.exe`。安装到当前用户，缺少 WebView2 时安装程序需要联网下载运行时。安装包未配置代码签名，请核对来源和提交版本。
+Windows 10/11 x64 可下载[预览版安装程序](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/DBHarbor_1.2.0_x64-setup.exe)和 [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/SHA256SUMS.txt)。请在下载目录打开 PowerShell 运行以下命令。
+
+```powershell
+Get-FileHash .\DBHarbor_1.2.0_x64-setup.exe -Algorithm SHA256
+```
+
+安装包尚未签名。确认来源可信，且 Hash 与校验文件中的值一致后，双击安装程序，按提示安装到当前用户。缺少 WebView2 时需联网下载运行时。建议先用测试库试用。
 
 密码、SSH 口令和 AI 密钥保存在 Windows 凭据管理器。按 `Ctrl+N` 新建连接，`Ctrl+K` 快速打开，`Ctrl+Enter` 执行 SQL。Windows 暂用手动更新，先保存工作并退出应用，再运行新版安装包。
 

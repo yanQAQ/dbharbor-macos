@@ -14,7 +14,13 @@ pnpm exec vite preview --outDir dist/website
 
 `main` 的相关改动由 GitHub Actions 构建并部署至 GitHub Pages。只上传 `dist/website`，不发布仓库目录或桌面构建产物。
 
-## 发布带签名的客户端更新
+## 发布 Windows x64 预览版
+
+从对应提交的 [Windows 工作流](../.github/workflows/windows.yml) 下载 `DBHarbor-windows-x64`。核对测试、凭据读写、安装和启动检查的结果。解压后在安装程序所在目录执行 `shasum -a 256 *-setup.exe > SHA256SUMS.txt`。
+
+将安装程序和校验文件发布到该提交的独立预览版，例如 `v1.2.0-windows.1`。在 GitHub 勾选 Pre-release，保留 macOS 的 Latest 和 `latest.json`。确认文件可下载后，同步更新 `website/build.mjs` 中的 Windows 版本、标签和文件名，检查各语言 README、安装说明与官网分享图。
+
+## 发布带签名的 macOS 客户端更新
 
 在 Apple Silicon Mac 上，先执行 `scripts/release-macos.sh`，再执行
 `UPDATE_NOTES="本次更新说明" scripts/sign-update-macos.sh`。签名脚本默认读取

@@ -9,7 +9,8 @@
   <a href="README.fr-FR.md" lang="fr">Français</a>
 </p>
 <p align="center">
-  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0">Download v1.2.0</a> ·
+  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0">Mac v1.2.0</a> ·
+  <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1">Windows x64 preview</a> ·
   <a href="https://yanqaq.github.io/dbharbor-macos/demo/">Try the demo</a> ·
   <a href="docs/GUIDE.md">User guide</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
@@ -25,9 +26,9 @@
 
 The [browser demo](https://yanqaq.github.io/dbharbor-macos/demo/) uses simulated data. Keep real credentials and business data out of it.
 
-On Windows 10/11 x64, [build from source](CONTRIBUTING.md#desktop-development) or download the `DBHarbor-windows-x64` artifact from a successful [Windows workflow](.github/workflows/windows.yml) run. Verify the source and commit before running the unsigned `*-setup.exe`. Windows updates are manual.
+**Windows 10/11 x64** · Download the [preview installer](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/DBHarbor_1.2.0_x64-setup.exe) and [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/SHA256SUMS.txt). The installer is unsigned. [Verify the checksum in PowerShell](docs/GUIDE.md#windows-1011-x64) and check the source before running it. Setup installs WebView2 if needed. Updates are manual. Try the preview with a test database first.
 
-On an Apple Silicon Mac running macOS 11 or later, download the [DMG](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/DBHarbor_1.2.0_aarch64.dmg) and [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/SHA256SUMS.txt) into the same folder. Run `shasum -a 256 -c SHA256SUMS.txt` there. If the checksum matches and you trust the source, open the DMG and drag DBHarbor to Applications. The build is ad hoc signed and has no Apple notarization. macOS may block it. See [installation and updates](docs/GUIDE.md#installation-and-updates).
+**macOS 11+ on Apple Silicon** · Download the [DMG](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/DBHarbor_1.2.0_aarch64.dmg) and [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0/SHA256SUMS.txt) into the same folder. Run `shasum -a 256 -c SHA256SUMS.txt` there. If the checksum matches and you trust the source, open the DMG and drag DBHarbor to Applications. The build is ad hoc signed and has no Apple notarization. macOS may block it. See [installation and updates](docs/GUIDE.md#installation-and-updates).
 
 **Interface languages** include English, Simplified Chinese, Japanese, Spanish and French. Press `⌘,` on macOS or `Ctrl+,` on Windows and choose **Appearance & Language → Interface Language**. Navigation, the workspace, Quick Open, connection management, SQL editor controls and results, safety thresholds, storage, updates and help are translated. Some tools, write confirmations and backend messages still use Chinese.
 

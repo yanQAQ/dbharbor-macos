@@ -10,7 +10,7 @@
 
 DBHarbor es un cliente de bases de datos de código abierto para macOS y Windows. Permite combinar datos de distintos servidores, revisar las escrituras antes de ejecutarlas y recuperar cambios cuando la operación lo admite.
 
-[Descargar](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [Probar la demo](https://yanqaq.github.io/dbharbor-macos/demo/) · [Guía en inglés](docs/GUIDE.md) · [Cómo contribuir](CONTRIBUTING.md)
+[Mac v1.2.0](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [Vista previa para Windows x64](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1) · [Probar la demo](https://yanqaq.github.io/dbharbor-macos/demo/) · [Guía en inglés](docs/GUIDE.md) · [Cómo contribuir](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/workspace-es-ES-dark.jpg">
@@ -21,9 +21,11 @@ DBHarbor es un cliente de bases de datos de código abierto para macOS y Windows
 
 La demo usa datos simulados. No introduzcas contraseñas, claves de API ni datos reales.
 
-La versión disponible es para Mac con Apple Silicon y macOS 11 o posterior. Descarga el DMG y `SHA256SUMS.txt` de la [página de versiones](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) en la misma carpeta. Ejecuta allí `shasum -a 256 -c SHA256SUMS.txt`. Si obtienes `OK` y confías en el origen, abre el DMG y arrastra DBHarbor a Aplicaciones. La aplicación lleva una firma ad hoc y carece de notarización de Apple, por lo que macOS puede bloquearla.
+**Windows 10/11 x64** · Descarga el [instalador de prueba](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/DBHarbor_1.2.0_x64-setup.exe) y [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/SHA256SUMS.txt). El instalador no está firmado. [Verifica la suma en PowerShell](docs/GUIDE.md#windows-1011-x64) y comprueba el origen antes de ejecutarlo. Si falta WebView2, se descargará durante la instalación. Las actualizaciones son manuales.
 
-**En la versión 1.2.0** puedes elegir español, inglés, chino simplificado, japonés o francés. La primera vez se usa la preferencia del sistema. Pulsa `⌘,` y abre **Apariencia e idioma → Idioma de la interfaz**. La traducción incluye la navegación, el inicio, la apertura rápida, las conexiones, los controles y resultados del editor SQL, los límites de seguridad, el almacenamiento, las actualizaciones y la ayuda. Algunas herramientas, confirmaciones de escritura y errores siguen en chino.
+**Mac con Apple Silicon y macOS 11 o posterior** · Descarga el DMG y `SHA256SUMS.txt` de la [página de versiones](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) en la misma carpeta. Ejecuta allí `shasum -a 256 -c SHA256SUMS.txt`. Si obtienes `OK` y confías en el origen, abre el DMG y arrastra DBHarbor a Aplicaciones. La aplicación lleva una firma ad hoc y carece de notarización de Apple, por lo que macOS puede bloquearla.
+
+**En la versión 1.2.0** puedes elegir español, inglés, chino simplificado, japonés o francés. La primera vez se usa la preferencia del sistema. Pulsa `⌘,` en Mac o `Ctrl+,` en Windows y abre **Apariencia e idioma → Idioma de la interfaz**. La traducción incluye la navegación, el inicio, la apertura rápida, las conexiones, los controles y resultados del editor SQL, los límites de seguridad, el almacenamiento, las actualizaciones y la ayuda. Algunas herramientas, confirmaciones de escritura y errores siguen en chino.
 
 ## Funciones
 

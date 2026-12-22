@@ -4,18 +4,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#090b0f" />
-    <title>DBHarbor · 开源的 Mac 数据库客户端</title>
+    <title>DBHarbor · macOS 和 Windows 开源数据库客户端</title>
     <meta
       name="description"
-      content="在 Mac 上管理 PostgreSQL、MySQL、SQLite、Redis、MongoDB 和 SQL Server。支持跨库联合查询、写入确认、变更恢复及可选 AI 助手。免费，MIT 开源。"
+      content="在 macOS 和 Windows 上管理 PostgreSQL、MySQL、SQLite、Redis、MongoDB 和 SQL Server。支持跨库联合查询、写入确认、变更恢复及可选 AI 助手。免费，MIT 开源。"
     />
-    <meta property="og:title" content="DBHarbor · 为 Mac 打造的数据库工作台" />
+    <meta property="og:title" content="DBHarbor · Mac 与 Windows 数据库工作台" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://yanqaq.github.io/dbharbor-macos/" />
     <meta property="og:image" content="https://yanqaq.github.io/dbharbor-macos/assets/share.png" />
     <meta
       property="og:description"
-      content="用 SQL 跨库查数据，写入前核对影响范围，随时查看变更记录。免费，MIT 开源。"
+      content="下载 Mac 正式版或 Windows x64 预览版。用 SQL 跨库查数据，写入前核对影响范围，随时查看变更记录。免费，MIT 开源。"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href="https://yanqaq.github.io/dbharbor-macos/" />
@@ -40,6 +40,13 @@
           fill="currentColor"
           stroke="none"
           d="M17 .5c.09 1.43-.58 2.89-1.44 3.94-.93 1.08-2.4 1.9-3.77 1.79-.17-1.43.54-2.93 1.39-3.86C14.1 1.28 15.73.55 17 .5Zm3.98 7.72c-3.93 2.38-3.22 7.69.58 9.24-.57 1.47-1 2.13-1.94 3.48-1.15 1.64-2.28 2.73-4.09 2.14-1.84-.62-2.98-1.18-5.02-.35-2.13.85-3 .76-4.57-1.31C1.57 15.6 1.17 8.93 6.46 6.92c2.13-.82 3.81.01 5.26.53 1.58.58 3.04-.94 5.19-.94 1.65 0 3.02.61 4.07 1.71Z"
+        />
+      </symbol>
+      <symbol id="windows" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M2 2h9v9H2zM13 2h9v9h-9zM2 13h9v9H2zM13 13h9v9h-9z"
         />
       </symbol>
       <symbol id="run" viewBox="0 0 24 24">
@@ -77,27 +84,34 @@
       <section class="hero">
         <div class="wrap stage">
           <div class="copy">
-            <a
-              class="release"
-              href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v{{version}}"
-              ><b>v{{version}}</b> 五种界面语言与多语言文档 <svg><use href="#go" /></svg
+            <a class="release" href="{{windowsRelease}}"
+              ><b>v{{windowsVersion}}</b> Windows x64 预览版已发布 <svg><use href="#go" /></svg
             ></a>
-            <h1>为 Mac 打造的<br />数据库工作台<span>_</span></h1>
+            <h1>Mac 与 Windows<br />数据库工作台<span>_</span></h1>
             <p>
               在一个窗口管理六类数据源，跨库查数据。<br />用自己的 AI 模型写 SQL，改动前先核对。
             </p>
             <div class="buttons">
               <a
                 class="button primary"
+                id="download-mac"
                 href="https://github.com/yanQAQ/dbharbor-macos/releases/download/v{{version}}/DBHarbor_{{version}}_aarch64.dmg"
-                ><svg><use href="#mac" /></svg>下载 Mac 版</a
               >
-              <a class="button secondary" href="./demo/"
-                ><svg><use href="#run" /></svg>在线体验</a
-              >
+                <svg aria-hidden="true"><use href="#mac" /></svg>
+                <span>下载 Mac 版<small>Apple Silicon · DMG</small></span>
+              </a>
+              <a class="button secondary" id="download-windows" href="{{windowsInstaller}}">
+                <svg aria-hidden="true"><use href="#windows" /></svg>
+                <span>下载 Windows 版<small>x64 · EXE · 预览版</small></span>
+              </a>
             </div>
             <div class="meta">
-              Apple Silicon <i></i> MIT 开源 <i></i> <a href="#install">未公证 · 安装说明</a>
+              <a href="./demo/"
+                ><svg aria-hidden="true"><use href="#run" /></svg>在线体验</a
+              >
+              <i></i>
+              <a href="#install" id="install-link">安装与校验</a>
+              <i></i> MIT 开源
             </div>
           </div>
           <div class="art" aria-hidden="true">
@@ -170,7 +184,7 @@
             <button data-screen="join-dark" aria-pressed="false">
               <b><span>02</span>跨库联合查询</b
               ><span
-                >一边查 PostgreSQL 订单，一边查 MySQL 客户。指定关联列，在 Mac 上合并结果并导出
+                >一边查 PostgreSQL 订单，一边查 MySQL 客户。指定关联列，在本机合并结果并导出
                 CSV。</span
               >
             </button>
@@ -208,12 +222,28 @@
       <section id="faq" class="wrap faq">
         <h2>常见问题</h2>
         <div>
+          <details id="install-windows" open>
+            <summary>
+              如何在 Windows 上安装预览版？<svg><use href="#down" /></svg>
+            </summary>
+            <p>
+              适用于 Windows 10/11 x64。下载<a href="{{windowsInstaller}}">安装程序</a>和
+              <a href="{{windowsChecksums}}">SHA256SUMS.txt</a>。在下载目录打开 PowerShell，运行
+              <code>Get-FileHash .\{{windowsFilename}} -Algorithm SHA256</code>，将 Hash
+              与校验文件中的值逐位比对。
+            </p>
+            <p>
+              <a href="{{windowsRelease}}">预览版</a
+              >尚未签名。确认来源可信且校验一致后，运行安装程序，按提示安装到当前用户。缺少 WebView2
+              时需要联网下载运行时。建议先用测试库试用。
+            </p>
+          </details>
           <details id="install" open>
             <summary>
               如何在 Mac 上安装？<svg><use href="#down" /></svg>
             </summary>
             <p>
-              本次提供 Apple Silicon（M 系列）安装包。请从
+              Mac 版适用于搭载 Apple Silicon（M 系列）的 Mac，系统需为 macOS 11 或更高版本。请从
               <a href="https://github.com/yanQAQ/dbharbor-macos/releases/tag/v{{version}}"
                 >GitHub Releases</a
               >
@@ -234,9 +264,13 @@
               以后怎样更新客户端？<svg><use href="#down" /></svg>
             </summary>
             <p>
-              v1.1.0 及更早版本请先手动安装一次。此后可点窗口右下角的版本号，或到「设置 →
-              关于」检查更新。
-              你也可以开启启动时检查。确认下载后，客户端会校验签名，安装完成后由你重新打开应用。
+              Windows 预览版需要手动更新。先保存工作并退出 DBHarbor，再从
+              <a href="https://github.com/yanQAQ/dbharbor-macos/releases">发布列表</a>
+              下载、校验并运行新版 Windows 安装程序。
+            </p>
+            <p>
+              Mac 版从 v1.1.1 起可点击右下角的版本号，或在「设置 →
+              关于」检查更新。确认下载后，客户端会校验签名。安装完成后请重新打开应用。更早的版本需先手动安装一次。
             </p>
           </details>
           <details>
@@ -244,8 +278,9 @@
               切换连接时会保留哪些内容？<svg><use href="#down" /></svg>
             </summary>
             <p>
-              已打开的 SQL 连接会记住对象树展开状态、表格分页与筛选，以及 ER 图的缩放和位置。按 ⌘R
-              可立即刷新。要在重启后预览对象清单和默认 ER 图，可在「设置 → 本地存储」中开启 SQL
+              已打开的 SQL 连接会记住对象树展开状态、表格分页与筛选，以及 ER 图的缩放和位置。在 Mac
+              上按 ⌘R，在 Windows 上按 Ctrl+R 可立即刷新。要在重启后预览对象清单和默认 ER
+              图，可在「设置 → 本地存储」中开启 SQL
               结构缓存。它默认关闭，开启后只将结构信息以明文保存在本机，最长复用 24 小时。
             </p>
           </details>

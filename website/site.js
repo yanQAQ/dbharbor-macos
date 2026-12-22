@@ -51,11 +51,21 @@ document.querySelector(".screen").addEventListener("click", () => {
 viewer.addEventListener("click", (event) => {
   if (event.target.tagName !== "IMG") viewer.close();
 });
-function revealInstall() {
-  if (window.location.hash === "#install") document.getElementById("install").open = true;
+// 两个安装包始终可见，按当前桌面平台调整顺序和安装说明。
+const installLink = document.querySelector("#install-link");
+if (/^Win/i.test(window.navigator.platform)) {
+  const mac = document.querySelector("#download-mac");
+  const windows = document.querySelector("#download-windows");
+  windows.classList.replace("secondary", "primary");
+  mac.classList.replace("primary", "secondary");
+  mac.before(windows);
+  installLink.hash = "#install-windows";
 }
-window.addEventListener("hashchange", revealInstall);
-document.querySelector('a[href="#install"]').addEventListener("click", () => {
-  document.getElementById("install").open = true;
-});
-revealInstall();
+function revealInstall(hash) {
+  if (hash === "#install" || hash === "#install-windows") {
+    document.getElementById(hash.slice(1)).open = true;
+  }
+}
+window.addEventListener("hashchange", () => revealInstall(window.location.hash));
+installLink.addEventListener("click", () => revealInstall(installLink.hash));
+revealInstall(window.location.hash);

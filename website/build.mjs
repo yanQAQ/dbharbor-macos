@@ -8,6 +8,12 @@ const destination = "dist/website";
 await rm(destination, { recursive: true, force: true });
 await mkdir(destination, { recursive: true });
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
+// Windows 预览版单独发布，不随 macOS 的签名更新清单切换。
+const windowsVersion = "1.2.0";
+const windowsTag = `v${windowsVersion}-windows.1`;
+const releases = "https://github.com/yanQAQ/dbharbor-macos/releases";
+const windowsDownload = `${releases}/download/${windowsTag}`;
+const windowsFilename = `DBHarbor_${windowsVersion}_x64-setup.exe`;
 const update = JSON.parse(await readFile("website/latest.json", "utf8"));
 const mac = update.platforms["darwin-aarch64"];
 if (
@@ -65,7 +71,14 @@ try {
   const template = await readFile("website/index.html", "utf8");
   await writeFile(
     destination + "/index.html",
-    template.replace("<!-- engines -->", icons).replaceAll("{{version}}", version),
+    template
+      .replace("<!-- engines -->", icons)
+      .replaceAll("{{version}}", version)
+      .replaceAll("{{windowsVersion}}", windowsVersion)
+      .replaceAll("{{windowsRelease}}", `${releases}/tag/${windowsTag}`)
+      .replaceAll("{{windowsInstaller}}", `${windowsDownload}/${windowsFilename}`)
+      .replaceAll("{{windowsChecksums}}", `${windowsDownload}/SHA256SUMS.txt`)
+      .replaceAll("{{windowsFilename}}", windowsFilename),
   );
 } finally {
   await server.close();

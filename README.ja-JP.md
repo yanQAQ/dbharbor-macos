@@ -10,7 +10,7 @@
 
 DBHarbor は macOS と Windows 向けのオープンソースのデータベースクライアントです。異なるサーバーのデータを結合し、書き込み前に変更内容を確認できます。対応する操作では変更の取り消しやスナップショットからの復元も可能です。
 
-[ダウンロード](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [デモ](https://yanqaq.github.io/dbharbor-macos/demo/) · [英語ガイド](docs/GUIDE.md) · [コントリビューションガイド](CONTRIBUTING.md)
+[Mac v1.2.0](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0) · [Windows x64 プレビュー版](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1) · [デモ](https://yanqaq.github.io/dbharbor-macos/demo/) · [英語ガイド](docs/GUIDE.md) · [コントリビューションガイド](CONTRIBUTING.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/workspace-ja-JP-dark.jpg">
@@ -21,9 +21,11 @@ DBHarbor は macOS と Windows 向けのオープンソースのデータベー�
 
 ブラウザー版はサンプルデータを使用します。実際のパスワード、API キー、業務データは入力しないでください。
 
-配布先は macOS 11 以降の Apple Silicon 搭載 Mac です。[リリースページ](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0)から DMG と `SHA256SUMS.txt` を同じフォルダーにダウンロードし、そこで `shasum -a 256 -c SHA256SUMS.txt` を実行します。入手元を信頼でき、結果が `OK` の場合に DMG を開き、DBHarbor を「アプリケーション」にドラッグします。アドホック署名のみで Apple の公証を受けていないため、macOS が起動をブロックすることがあります。
+**Windows 10/11 x64** · [プレビュー版のインストーラー](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/DBHarbor_1.2.0_x64-setup.exe)と [SHA256SUMS.txt](https://github.com/yanQAQ/dbharbor-macos/releases/download/v1.2.0-windows.1/SHA256SUMS.txt) をダウンロードします。インストーラーは未署名です。実行前に配布元を確認し、[PowerShell でチェックサムを照合](docs/GUIDE.md#windows-1011-x64)してください。WebView2 がない場合はインストール時にダウンロードされます。更新は手動です。
 
-**バージョン 1.2.0**では日本語、英語、簡体字中国語、スペイン語、フランス語を選べます。初回はシステムの言語設定を参照します。`⌘,` →「外観と言語」→「表示言語」で変更できます。ナビゲーション、ワークスペース、クイックオープン、接続設定、SQL エディターのツールバーと結果、安全性のしきい値、ストレージ、更新、ヘルプに対応しています。一部のツール、書き込み確認、エラーは中国語で表示されます。
+**Apple Silicon 搭載 Mac（macOS 11 以降）** · [リリースページ](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0)から DMG と `SHA256SUMS.txt` を同じフォルダーにダウンロードし、そこで `shasum -a 256 -c SHA256SUMS.txt` を実行します。入手元を信頼でき、結果が `OK` の場合に DMG を開き、DBHarbor を「アプリケーション」にドラッグします。アドホック署名のみで Apple の公証を受けていないため、macOS が起動をブロックすることがあります。
+
+**バージョン 1.2.0**では日本語、英語、簡体字中国語、スペイン語、フランス語を選べます。初回はシステムの言語設定を参照します。Mac では `⌘,`、Windows では `Ctrl+,` を押し、「外観と言語」→「表示言語」で変更できます。ナビゲーション、ワークスペース、クイックオープン、接続設定、SQL エディターのツールバーと結果、安全性のしきい値、ストレージ、更新、ヘルプに対応しています。一部のツール、書き込み確認、エラーは中国語で表示されます。
 
 ## 主な機能
 

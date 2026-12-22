@@ -244,19 +244,33 @@ h1 span {
 .buttons {
   margin-top: 35px;
   gap: 14px;
+  flex-wrap: wrap;
 }
 .button {
   justify-content: center;
   font-size: 16px;
   font-weight: 590;
-  gap: 10px;
-  min-height: 53px;
+  gap: 13px;
+  min-height: 66px;
+  text-align: left;
+  line-height: 1.3;
+  white-space: nowrap;
   border-radius: 11px;
   padding: 0 27px;
 }
 .button svg {
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
+}
+.button small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 450;
+  color: #b9c0ce;
+}
+.primary small {
+  color: #fff;
 }
 .primary {
   background: linear-gradient(180deg, #ff7a37, #f35012);
@@ -292,7 +306,17 @@ h1 span {
   border-radius: 100%;
 }
 .meta a {
-  border-bottom: 1px dotted #656a74;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #c8cdd6;
+}
+.meta a:hover {
+  color: var(--orange);
+}
+.meta svg {
+  width: 17px;
+  height: 17px;
 }
 .art,
 .field,
@@ -647,7 +671,8 @@ body:has(dialog[open]) {
     min-height: 530px;
   }
   .button {
-    padding: 0 20px;
+    padding: 0 12px;
+    gap: 9px;
   }
   .engines li {
     gap: 7px;
@@ -739,7 +764,7 @@ body:has(dialog[open]) {
     gap: 12px;
   }
   .button {
-    min-height: 49px;
+    min-height: 62px;
   }
   .art {
     position: relative;
@@ -843,8 +868,15 @@ body:has(dialog[open]) {
   }
   .button {
     font-size: 15px;
-    padding: 0 18px;
-    gap: 7px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .button svg {
+    width: 19px;
+    height: 19px;
+  }
+  .button small {
+    font-size: 11px;
   }
   .engines li {
     font-size: 13px;
@@ -892,14 +924,30 @@ body:has(dialog[open]) {
     display: none;
   }
   h1 {
-    font-size: 39px;
+    font-size: min(39px, 11vw);
   }
   .button {
     font-size: 14px;
-    padding: 0 13px;
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .button small {
+    font-size: 10px;
+  }
+  .button svg {
+    width: 17px;
+    height: 17px;
   }
   .engines li {
     font-size: 11px;
+  }
+}
+@media (max-width: 340px) {
+  .button {
+    width: 100%;
+  }
+  .button span {
+    min-width: 116px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

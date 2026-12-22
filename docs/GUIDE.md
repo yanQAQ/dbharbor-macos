@@ -6,7 +6,12 @@
 
 ### Windows 10/11 x64
 
-[Build the installer](../CONTRIBUTING.md#desktop-development) or use the unsigned installer from a trusted Windows workflow run. Run `*-setup.exe` and allow setup to install WebView2 if needed. For updates, save your work, quit DBHarbor and run the newer installer. Use Ctrl for ⌘, Shift for ⇧ and Enter for ⏎ throughout this guide. For example, press `Ctrl+Enter` to run SQL and `Ctrl+Shift+F` to format it.
+1. Download `DBHarbor_1.2.0_x64-setup.exe` and `SHA256SUMS.txt` from the [Windows preview release](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1) or [build from source](../CONTRIBUTING.md#desktop-development).
+2. Open PowerShell in the download folder and run `Get-FileHash .\DBHarbor_1.2.0_x64-setup.exe -Algorithm SHA256`. Stop if the hash differs from the published checksum.
+3. The installer is unsigned. If you trust the source, run it to install DBHarbor for your account. Setup needs internet access to download WebView2 if it is missing. Start with a test database.
+4. For manual updates, open [Releases](https://github.com/yanQAQ/dbharbor-macos/releases) from **Settings → About**, download and verify the newer Windows installer, save your work and quit DBHarbor before running setup.
+
+Use Ctrl for ⌘, Shift for ⇧ and Enter for ⏎ throughout this guide. For example, press `Ctrl+Enter` to run SQL and `Ctrl+Shift+F` to format it.
 
 ### macOS
 

@@ -10,7 +10,10 @@ DBHarbor 是面向 macOS 和 Windows 的专业数据库管理工具，提供原�
 
 ### Windows 10/11 x64
 
-按照[构建说明](../README.zh-CN.md#从源码运行)生成安装包，或从可信的 Windows 工作流产物中解压安装包。运行 `*-setup.exe`，按提示安装到当前用户。若缺少 WebView2，安装程序会联网下载。升级前请保存工作、退出并运行新版安装包。下文的 DMG 和应用内更新仅适用于 Mac。
+1. 从 [Windows 预览版发布页](https://github.com/yanQAQ/dbharbor-macos/releases/tag/v1.2.0-windows.1) 下载 `DBHarbor_1.2.0_x64-setup.exe` 和 `SHA256SUMS.txt`，也可以[从源码构建](../README.zh-CN.md#从源码运行)。
+2. 在下载目录打开 PowerShell，运行 `Get-FileHash .\DBHarbor_1.2.0_x64-setup.exe -Algorithm SHA256`。比对输出的 Hash 与校验文件里的值，若不一致请停止安装。
+3. 预览版尚未签名。确认来源可信后，双击安装程序，按提示安装到当前用户。若缺少 WebView2，安装程序会联网下载。请先用测试库试用。
+4. Windows 使用手动更新。在「设置 → 关于」打开 [GitHub 发布列表](https://github.com/yanQAQ/dbharbor-macos/releases)，找到新版 Windows 安装包并校验。保存工作并退出应用后再运行新版安装程序。下文的 DMG 和应用内更新仅适用于 Mac。
 
 Windows 上将本手册的 `⌘` 换成 `Ctrl`，`⇧` 换成 `Shift`，`⌥` 换成 `Alt`，`⏎` 换成 `Enter`。例如按 `Ctrl+Enter` 执行当前 SQL，按 `Ctrl+Shift+Enter` 执行全部语句。
 

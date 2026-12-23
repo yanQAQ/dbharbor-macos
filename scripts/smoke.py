@@ -7,10 +7,11 @@
 页面地址里只有回传地址和测试库路径；夹具与 mock 渠道的信息（带着测试用的密钥）由页面打开后
 经请求体来取，不进命令行、不进应用输出。
 
-用法：python3 scripts/smoke.py [--shots 目录] [--linger 秒] [--timeout 秒]
+用法：python3 scripts/smoke.py [--shots 目录] [--linger 秒] [--timeout 秒] [--grid-runs 次数]
   --shots    在几个关键步骤截取应用窗口（只截那一个窗口），存到这个目录
   --linger    收到结果后让窗口多开几秒，方便手动看一眼
   --timeout   等待结果的上限（第一次启动要编译 Rust，会比较久）
+  --grid-runs 只测 SQLite 十万行结果网格，每次重新执行并在挂载时立即滚动
 前提：前端开发服务器在 1420 端口；没有的话脚本会自己起一个，结束后关掉。
 应用窗口会出现在屏幕上，脚本结束时一定关掉它。
 
@@ -3206,7 +3207,10 @@ def main() -> int:
     parser.add_argument("--linger", type=int, default=0, help="收到结果后让窗口多开几秒")
     parser.add_argument("--shots", type=Path, help="把真实窗口的截图存到这个目录")
     parser.add_argument("--timeout", type=int, default=900, help="等待结果的上限（秒）")
+    parser.add_argument("--grid-runs", type=int, help="只测十万行网格，指定重复执行次数")
     args = parser.parse_args()
+    if args.grid_runs is not None and args.grid_runs < 1:
+        parser.error("--grid-runs 至少为 1")
 
     # 临时目录解析成真实路径（macOS 上 /var 是 /private/var 的链接）：应用报回来的数据目录要与给它的逐字相同
     work = Path(tempfile.mkdtemp(prefix="dbharbor-smoke-")).resolve()
@@ -3230,13 +3234,14 @@ def main() -> int:
         IMPORT_FILES[name] = path
     data_dir_existed = APP_DATA_DIR.exists()
     log_path = work / "tauri-dev.log"
-    env = fixture_env()
+    env = None if args.grid_runs else fixture_env()
     fixtures = fixtures_payload(env) if env else None
     # AI 渠道的场景只对着本机的 mock 渠道发请求，不碰任何真实渠道
-    channel = start_channel_server()
+    channel = None if args.grid_runs else start_channel_server()
     # 夹具的连接信息（密码只在测试容器里有效）和 mock 渠道的信息（假密钥）都交给冒烟页，但不放进它的地址
     state["launch"] = {
         "fixtures": fixtures,
+        "gridRuns": args.grid_runs,
         "channel": channel,
         "dataDir": str(APP_DATA_DIR),
         # 导入文件的路径交给页面（内容不是秘密，路径也不进页面地址）
@@ -3358,6 +3363,37 @@ def main() -> int:
             if PROVIDERS_PATH.exists() and PROVIDER_SMOKE_NAME in PROVIDERS_PATH.read_text():
                 fail("配置文件残留", "providers.json 里还有冒烟建的渠道")
 
+        # 应用用的是不是隔离出来的目录：看目录里是不是它接下了冒烟的东西。应用没认环境变量时这里会是空的，
+        # 而冒烟的东西落进了用户的数据目录——下一项核对会抓住
+        staged = sorted(
+            path.name for path in APP_DATA_DIR.rglob("*") if path.is_file()
+        ) if APP_DATA_DIR.exists() else []
+        staged_ok = AUDIT_PATH.name in staged and CONFIG_PATH.name in staged
+        print(
+            ("✓ " if staged_ok else "✗ ")
+            + "独立核对：冒烟的东西落在隔离的数据目录里（应用认了环境变量）"
+            + ("" if staged_ok else f"（隔离目录 {APP_DATA_DIR} 里只有 {staged}）")
+        )
+        if not staged_ok:
+            failures += 1
+        # 用户真正的数据目录自始至终没被碰过：前后各算一次每个文件的摘要。只报文件名，不报内容。
+        # 用户自己的应用同时在跑时，它的文件会变，这一项会误报——冒烟本来就要求没有别的实例在跑
+        user_after = dir_fingerprint(USER_DATA_DIR)
+        touched = sorted(
+            set(user_before) ^ set(user_after)
+            | {name for name in user_before.keys() & user_after.keys() if user_before[name] != user_after[name]}
+        )
+        print(
+            ("✓ " if not touched else "✗ ")
+            + f"独立核对：用户的数据目录在冒烟前后一个字节都没变（{len(user_after)} 个文件）"
+            + ("" if not touched else f"（变了：{touched}）")
+        )
+        if touched:
+            failures += 1
+
+        if args.grid_runs:
+            return 1 if failures or not report else 0
+
         # AI 渠道：不依赖页面的回报，脚本自己看 mock 渠道收到了什么、账本里写了什么
         for name, ok, detail in verify_channel(report):
             print(("✓ " if ok else "✗ ") + name + (f"（{scrub(detail)}）" if not ok else ""))
@@ -3433,34 +3469,6 @@ def main() -> int:
                 print(("✓ " if ok else "✗ ") + name + (f"（{detail}）" if not ok else ""))
                 if not ok:
                     failures += 1
-
-        # 应用用的是不是隔离出来的目录：看目录里是不是它接下了冒烟的东西。应用没认环境变量时这里会是空的，
-        # 而冒烟的东西落进了用户的数据目录——下一项核对会抓住
-        staged = sorted(
-            path.name for path in APP_DATA_DIR.rglob("*") if path.is_file()
-        ) if APP_DATA_DIR.exists() else []
-        staged_ok = AUDIT_PATH.name in staged and CONFIG_PATH.name in staged
-        print(
-            ("✓ " if staged_ok else "✗ ")
-            + "独立核对：冒烟的东西落在隔离的数据目录里（应用认了环境变量）"
-            + ("" if staged_ok else f"（隔离目录 {APP_DATA_DIR} 里只有 {staged}）")
-        )
-        if not staged_ok:
-            failures += 1
-        # 用户真正的数据目录自始至终没被碰过：前后各算一次每个文件的摘要。只报文件名，不报内容。
-        # 用户自己的应用同时在跑时，它的文件会变，这一项会误报——冒烟本来就要求没有别的实例在跑
-        user_after = dir_fingerprint(USER_DATA_DIR)
-        touched = sorted(
-            set(user_before) ^ set(user_after)
-            | {name for name in user_before.keys() & user_after.keys() if user_before[name] != user_after[name]}
-        )
-        print(
-            ("✓ " if not touched else "✗ ")
-            + f"独立核对：用户的数据目录在冒烟前后一个字节都没变（{len(user_after)} 个文件）"
-            + ("" if not touched else f"（变了：{touched}）")
-        )
-        if touched:
-            failures += 1
 
         if fixtures:
             for name, ok, detail in (

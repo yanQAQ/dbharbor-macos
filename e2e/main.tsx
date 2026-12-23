@@ -9,6 +9,7 @@
  * AI 渠道的场景只对着那个 mock 渠道发请求，不碰任何真实渠道。
  * 页面自己查不了的东西（钥匙串、配置文件）通过回传地址请脚本代查。
  */
+import { nextLargeGrid, scrollLargeGrid, verifyGridSelection } from "./resultGrid";
 import { startCompletion } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
 import { StrictMode } from "react";
@@ -471,6 +472,7 @@ async function run(
   channel: Channel | null,
   expectedDataDir: string,
   imports: ImportFiles,
+  gridRuns?: number,
 ): Promise<void> {
   const info = await ipc.getAppInfo();
   check("运行在真实的 Tauri 壳内", isTauri() && info.os === "macos", JSON.stringify(info));
@@ -482,6 +484,15 @@ async function run(
   await waitFor("状态栏显示本地引擎就绪", () =>
     document.body.innerText.includes("本地引擎就绪") ? true : null,
   );
+
+  if (gridRuns) {
+    if (info.appDataDir !== expectedDataDir) throw new Error("未使用隔离数据目录");
+    const saved = await createConnection(await ipc.saveConnection(input("冒烟网格", dbPath)));
+    await useConnectionsStore.getState().load();
+    const tabId = await openEditorTab(saved.id, "SQLite");
+    await runLargeGrid(tabId, "SQLite", gridRuns);
+    return;
+  }
 
   const before = (await ipc.listConnections()).map((item) => item.id).sort();
 
@@ -4921,6 +4932,58 @@ async function settleName(
   }
 }
 
+async function openEditorTab(connectionId: string, label: string): Promise<string> {
+  useUiStore.getState().navigate("editor");
+  await waitFor("SQL 编辑器视图", () => document.querySelector("[data-editor-view]"));
+  await waitFor("草稿读完", () => (useEditorStore.getState().hydrated ? true : null));
+  const tabId = useEditorStore.getState().addTab({ connectionId, title: `冒烟 ${label}` });
+  await waitFor("编辑器里选的连接自动打开", () =>
+    useWorkspaceStore.getState().tabs.some((tab) => tab.connectionId === connectionId)
+      ? true
+      : null,
+  );
+  await waitFor("编辑器实例", () => activeEditor());
+  return tabId;
+}
+
+async function runLargeGrid(tabId: string, label: string, runs: number): Promise<void> {
+  const thresholds = await ipc.getSafetyThresholds();
+  await ipc.saveSafetyThresholds({ ...thresholds, queryRowLimit: 100000 });
+  try {
+    await typeSql(
+      "with recursive n(x) as (select 1 union all select x + 1 from n where x < 100000) select x from n",
+    );
+    await waitSplit(tabId);
+    for (let i = 0; i < runs; i++) {
+      await waitFor("十万行测试窗口可见", () => (document.hidden ? null : true), 30000);
+      const pane = activePane();
+      if (!pane) throw new Error("找不到编辑器");
+      const previous = useEditorStore.getState().runs[tabId]?.id ?? 0;
+      const started = performance.now();
+      clickRun("current");
+      const grid = await nextLargeGrid(pane);
+      const mounted = Math.round(performance.now() - started);
+      const result = await scrollLargeGrid(grid);
+      const run = await waitRun(tabId, previous);
+      const { first, worst, rendered } = result;
+      check(
+        `${label}：十万行一次取回（执行到挂载 ${mounted} ms，${rendered} 行 DOM），首滚事件 ${first.event} ms，目标行 ${first.ready} ms，首帧 ${first.firstFrame} ms（${first.firstReady ? "已就绪" : "未就绪"}），双帧 ${first.total} ms，八步最慢 ${worst} ms`,
+        run.statements[0]?.result?.rows.length === 100000 && result.ok,
+        JSON.stringify(result),
+      );
+      if (i === runs - 1) {
+        check(
+          `${label}：十万行滚出视口再返回，选中格仍在末行`,
+          await verifyGridSelection(grid),
+          "选区或内容错位",
+        );
+      }
+    }
+  } finally {
+    await ipc.saveSafetyThresholds(thresholds);
+  }
+}
+
 /** 一个引擎上的编辑器流程。`table` 是冒烟表（服务型引擎带库名或模式名）。 */
 async function runEditorScenarios(
   ask: <T>(payload: Record<string, unknown>) => Promise<T>,
@@ -4934,16 +4997,7 @@ async function runEditorScenarios(
   const nextId = (): number => useEditorStore.getState().runs[tabId]?.id ?? 0;
 
   const previousView = useUiStore.getState().activeView;
-  useUiStore.getState().navigate("editor");
-  await waitFor("SQL 编辑器视图", () => document.querySelector("[data-editor-view]"));
-  await waitFor("草稿读完", () => (useEditorStore.getState().hydrated ? true : null));
-  const tabId = useEditorStore.getState().addTab({ connectionId, title: `冒烟 ${label}` });
-  await waitFor("编辑器里选的连接自动打开", () =>
-    useWorkspaceStore.getState().tabs.some((tab) => tab.connectionId === connectionId)
-      ? true
-      : null,
-  );
-  await waitFor("编辑器实例", () => activeEditor());
+  const tabId = await openEditorTab(connectionId, label);
 
   if (engine === "sqlite") {
     // 长时间没有首行时，任务提示与时钟应持续可用。取消还必须阻止脚本的下一句。
@@ -5423,50 +5477,7 @@ async function runEditorScenarios(
 
   // ---- 十万行：一次取回，网格只画看得见的行 ----
   if (options.large) {
-    const thresholds = await ipc.getSafetyThresholds();
-    await ipc.saveSafetyThresholds({ ...thresholds, queryRowLimit: 100000 });
-    const started = performance.now();
-    await typeSql(
-      "with recursive n(x) as (select 1 union all select x + 1 from n where x < 100000) select x from n",
-    );
-    await waitSplit(tabId);
-    previous = nextId();
-    clickRun("current");
-    const big = await waitRun(tabId, previous, 180000);
-    const elapsed = Math.round(performance.now() - started);
-    const grid = await waitFor(
-      "十万行的网格",
-      () => {
-        const node = activePane()?.querySelector<HTMLElement>('[role="grid"]');
-        return node?.dataset.rows === "100000" ? node : null;
-      },
-      60000,
-    );
-    const rendered = grid.querySelectorAll('[role="row"]').length;
-    const timings: number[] = [];
-    let lastNumber = "";
-    for (const fraction of [0.1, 0.3, 0.5, 0.7, 0.9, 0.5, 0.2, 1]) {
-      const frameStart = performance.now();
-      grid.scrollTop = (grid.scrollHeight - grid.clientHeight) * fraction;
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      );
-      timings.push(performance.now() - frameStart);
-      const numbers = Array.from(grid.querySelectorAll('[role="rowheader"]')).map(
-        (node) => node.textContent ?? "",
-      );
-      lastNumber = numbers.at(-1) ?? "";
-    }
-    await ipc.saveSafetyThresholds(thresholds);
-    // 量到的数字写进检查的名字里：通过的检查不打印细节，这样日志里也看得到
-    check(
-      `${label}：十万行一次取回（执行到取回 ${elapsed} ms），网格只画 ${rendered} 行，滚动八步最慢的一步 ${Math.round(Math.max(...timings))} ms`,
-      big.statements[0]?.result?.rows.length === 100000 &&
-        rendered < 120 &&
-        lastNumber === "100000" &&
-        timings.every((ms) => ms < 250),
-      JSON.stringify({ elapsed, rendered, lastNumber, timings: timings.map(Math.round) }),
-    );
+    await runLargeGrid(tabId, label, 1);
     await ask<unknown>({ type: "snapshot", name: `editor-large-${label}` });
   } else {
     check(
@@ -7344,6 +7355,7 @@ async function main(): Promise<void> {
   const launch = await send<
     Partial<{
       fixtures: Fixtures;
+      gridRuns: number | null;
       channel: Channel;
       /** scripts/real_channel.py 给的：对着用户自己的真实渠道手测（P6 验收标准第 5 条）。 */
       realChannel: { protocols: ProviderProtocol[] } | null;
@@ -7369,6 +7381,7 @@ async function main(): Promise<void> {
         channel,
         launch.dataDir ?? "",
         launch.importFiles ?? { notes: "", customers: "", broken: "", nullname: "", replace: "" },
+        launch.gridRuns ?? undefined,
       );
   } catch (err) {
     check("脚本走到一半失败了", false, toAppError(err).message);

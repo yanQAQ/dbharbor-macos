@@ -12,14 +12,18 @@ use tokio_postgres::{Client, Transaction};
 use super::{error, error::OpError, schema, TextParams};
 use crate::drivers::{
     guard::{
-        limit_wrap, raw_cell, run_plan, Batch, Executor, GuardHook, ImageTable, RawColumn, RawRows,
-        RowImage, TxPlan, WriteStep, BATCH_ROWS,
+        raw_cell, run_plan, Batch, Executor, GuardHook, ImageTable, RawColumn, RawRows, RowImage,
+        TxPlan, WriteStep, BATCH_ROWS,
     },
-    Captured, DbCell, DbValue, Dialect,
+    Captured, DbCell, DbValue,
 };
 
-pub(crate) async fn image_table(client: &Client, table: &str) -> Result<ImageTable, OpError> {
-    let (info, columns) = schema::table_columns(client, table).await?;
+pub(super) async fn image_table(
+    client: &Client,
+    catalog: schema::Catalog,
+    table: &str,
+) -> Result<ImageTable, OpError> {
+    let (info, columns) = schema::table_columns(client, catalog, table).await?;
     // 每个可见列的取值表达式就是它的文本形式，比较也用它
     let compare: Vec<String> = columns
         .sql
@@ -120,12 +124,6 @@ pub(crate) async fn run(
     }
 }
 
-/// 列名在这条语句的结果里是否唯一。重名的列没法从外面按名字引用（`SELECT u.id, o.id …`）。
-fn unique_names(names: &[String]) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    names.iter().all(|name| seen.insert(name.as_str()))
-}
-
 async fn read(
     client: &mut Client,
     sql: &str,
@@ -169,25 +167,28 @@ async fn read(
             }
             push(cells);
         }
-    } else if unique_names(
-        &columns
-            .iter()
-            .map(|column| column.name.clone())
-            .collect::<Vec<_>>(),
-    ) {
-        // 逐列转成文本：任何类型都以服务器自己的文本写法返回，不必逐个类型做二进制解码
-        let list = columns
-            .iter()
-            .map(|column| {
-                format!(
-                    "{}::text",
-                    crate::drivers::Dialect::Postgres.quote_ident(&column.name)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+    } else {
+        // 按位置给子查询的输出列临时命名，避免重名、大小写或特殊字符影响外层引用。
+        // 原列名保留在 columns 中。即使有重名列，也能保留参数绑定和服务器端行数限制。
+        let mut aliases = String::new();
+        let mut list = String::new();
+        for index in 0..width {
+            let name = format!("c{index}");
+            if index > 0 {
+                aliases.push_str(", ");
+                list.push_str(", ");
+            }
+            aliases.push_str(&name);
+            list.push_str(&name);
+            list.push_str("::text");
+        }
+        let alias_list = if width == 0 {
+            String::new()
+        } else {
+            format!("({aliases})")
+        };
         let text = format!(
-            "SELECT {list} FROM ({sql}) AS \"__dbharbor\" LIMIT {}",
+            "SELECT {list} FROM ({sql}) AS \"__dbharbor\"{alias_list} LIMIT {}",
             limit.saturating_add(1)
         );
         let statement = client.prepare(&text).await.map_err(failed)?;
@@ -202,26 +203,6 @@ async fn read(
             }
             push(cells);
         }
-    } else if params.is_empty() {
-        // 结果里有重名的列：外面没法按名字引用。没有参数时改走文本协议，按位置取值
-        let fetched = client
-            .simple_query(&limit_wrap(Dialect::Postgres, sql, limit.saturating_add(1)))
-            .await
-            .map_err(failed)?;
-        for message in fetched {
-            if let tokio_postgres::SimpleQueryMessage::Row(row) = message {
-                let mut cells = Vec::with_capacity(width);
-                for index in 0..row.columns().len() {
-                    cells.push(raw_cell(row.get(index).map(str::to_string)));
-                }
-                push(cells);
-            }
-        }
-    } else {
-        return Err(OpError::fatal(crate::error::AppError::new(
-            crate::error::ErrorCode::Validation,
-            "这条带参数的查询返回了重名的列，没法逐列取出：请给重名的列各起一个别名",
-        )));
     }
     Ok(RawRows {
         columns,

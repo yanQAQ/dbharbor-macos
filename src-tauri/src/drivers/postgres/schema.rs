@@ -16,6 +16,48 @@ use crate::{
 
 use super::error::OpError;
 
+/// 建立物理连接时和版本一起读取，重连后重新探测。兼容库报告的版本号未必对应实际目录。
+#[derive(Clone, Copy, Default)]
+pub(super) struct Catalog {
+    identity: bool,
+    generated: bool,
+    key_count: bool,
+    routine_kind: bool,
+}
+
+pub(super) async fn server_info(
+    client: &Client,
+) -> Result<(String, Catalog), tokio_postgres::Error> {
+    let row = client.query_one(
+        "SELECT version(),
+            EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'pg_catalog.pg_attribute'::regclass AND attname = 'attidentity'),
+            EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'pg_catalog.pg_attribute'::regclass AND attname = 'attgenerated'),
+            EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'pg_catalog.pg_index'::regclass AND attname = 'indnkeyatts'),
+            EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'pg_catalog.pg_proc'::regclass AND attname = 'prokind')",
+        &[],
+    ).await?;
+    Ok((
+        row.try_get(0)?,
+        Catalog {
+            identity: row.try_get(1)?,
+            generated: row.try_get(2)?,
+            key_count: row.try_get(3)?,
+            routine_kind: row.try_get(4)?,
+        },
+    ))
+}
+
+impl Catalog {
+    fn routine_kind_sql(self) -> &'static str {
+        if self.routine_kind {
+            "p.prokind::text"
+        } else {
+            // 11 之前没有存储过程，仍须排除聚合和窗口函数。
+            "CASE WHEN NOT p.proisagg AND NOT p.proiswindow THEN 'f'::text END"
+        }
+    }
+}
+
 /// 用户能看到的关系：表、分区表、外表、视图、物化视图，且当前账号有查询权限。
 const USER_RELATIONS: &str = "c.relkind IN ('r', 'p', 'f', 'v', 'm') \
      AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' \
@@ -156,7 +198,10 @@ pub(crate) async fn diagram_tables(
     Ok(tables)
 }
 
-pub(crate) async fn list_objects(client: &Client) -> Result<Vec<DbObject>, OpError> {
+pub(super) async fn list_objects(
+    client: &Client,
+    catalog: Catalog,
+) -> Result<Vec<DbObject>, OpError> {
     let mut objects = Vec::new();
     let tables = client
         .query(
@@ -238,20 +283,23 @@ pub(crate) async fn list_objects(client: &Client) -> Result<Vec<DbObject>, OpErr
 
     // 普通用户函数与存储过程：排除系统模式、C / internal 语言函数（pg_get_functiondef 不支持），
     // 以及扩展自带的函数（避免把扩展的几十个函数混进用户对象树）
+    let kind = catalog.routine_kind_sql();
     let routines = client
         .query(
-            "SELECT n.nspname, p.proname, p.prokind::text, pg_get_function_identity_arguments(p.oid) \
+            &format!(
+                "SELECT n.nspname, p.proname, {kind}, pg_get_function_identity_arguments(p.oid) \
              FROM pg_proc p \
              JOIN pg_namespace n ON n.oid = p.pronamespace \
              JOIN pg_language l ON l.oid = p.prolang \
              WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' \
-               AND p.prokind IN ('f', 'p') \
+               AND {kind} IN ('f', 'p') \
                AND l.lanname NOT IN ('internal', 'c') \
                AND has_schema_privilege(n.oid, 'USAGE') \
                AND NOT EXISTS (\
                  SELECT 1 FROM pg_depend d \
                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') \
-             ORDER BY n.nspname, p.prokind, p.proname, pg_get_function_identity_arguments(p.oid)",
+             ORDER BY n.nspname, 3, p.proname, pg_get_function_identity_arguments(p.oid)"
+            ),
             &[],
         )
         .await?;
@@ -362,17 +410,15 @@ pub(crate) fn cell_from(kind: CellKind, text: Option<String>) -> Result<DbCell, 
     let value = match kind {
         // 转成 text 之后是 true / false；不转则是 t / f，两种都认
         CellKind::Bool => Some(
-            if text == "t" || text == "true" {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            crate::drivers::value::parse_bool(&text)
+                .ok_or_else(|| invalid("服务器返回的布尔值无法识别"))?
+                .to_string(),
         ),
         CellKind::Bytes => Some(
             text.strip_prefix("\\x")
+                .filter(|hex| hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
                 .map(str::to_string)
-                .ok_or_else(|| invalid(format!("服务器返回的二进制值不是十六进制格式：{text}")))?,
+                .ok_or_else(|| invalid("服务器返回的二进制值不是十六进制格式"))?,
         ),
         _ => Some(text),
     };
@@ -389,7 +435,18 @@ struct RawColumn {
     orderable: bool,
 }
 
-const COLUMN_SQL: &str = "WITH RECURSIVE base AS (\
+fn column_sql(catalog: Catalog) -> String {
+    let identity = if catalog.identity {
+        "a.attidentity::text"
+    } else {
+        "NULL::text"
+    };
+    let generated = if catalog.generated {
+        "a.attgenerated::text"
+    } else {
+        "NULL::text"
+    };
+    format!("WITH RECURSIVE base AS (\
          SELECT a.attnum, a.atttypid AS oid, 0 AS depth \
          FROM pg_attribute a WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped \
          UNION ALL \
@@ -399,8 +456,8 @@ const COLUMN_SQL: &str = "WITH RECURSIVE base AS (\
          SELECT b.attnum, b.oid FROM base b \
          WHERE NOT EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = b.oid AND t.typbasetype <> 0)) \
      SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS declared, a.attnotnull, \
-            a.attidentity::text, a.attgenerated::text, pg_get_expr(d.adbin, d.adrelid) AS default_value, \
-            t.typname AS base, t.typtype::text, \
+            {identity}, {generated}, pg_get_expr(d.adbin, d.adrelid) AS default_value, \
+            CASE WHEN t.typnamespace = 'pg_catalog'::regnamespace OR t.typname = 'citext' THEN t.typname ELSE ''::name END AS base, t.typtype::text, \
             (t.typelem <> 0 AND t.typinput = 'array_in'::regproc) AS is_array, \
             EXISTS (SELECT 1 FROM pg_operator o WHERE o.oprname = '>' \
                     AND o.oprleft IN (r.oid, 2277, 7000) AND o.oprright IN (r.oid, 2277, 7000)) AS orderable \
@@ -409,7 +466,8 @@ const COLUMN_SQL: &str = "WITH RECURSIVE base AS (\
      JOIN pg_type t ON t.oid = r.oid \
      LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
      WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped \
-     ORDER BY a.attnum";
+     ORDER BY a.attnum")
+}
 
 struct RawConstraint {
     contype: char,
@@ -444,19 +502,28 @@ struct RawIndex {
     definition: String,
 }
 
-async fn load_indexes(client: &Client, oid: u32) -> Result<Vec<RawIndex>, tokio_postgres::Error> {
+async fn load_indexes(
+    client: &Client,
+    catalog: Catalog,
+    oid: u32,
+) -> Result<Vec<RawIndex>, tokio_postgres::Error> {
+    let keys = if catalog.key_count {
+        "i.indnkeyatts"
+    } else {
+        "i.indnatts"
+    };
     let rows = client
         .query(
-            "SELECT ic.relname, i.indisunique, i.indisprimary, i.indnatts, pg_get_indexdef(i.indexrelid), \
+            &format!("SELECT ic.relname, i.indisunique, i.indisprimary, i.indnatts, pg_get_indexdef(i.indexrelid), \
                     array_agg(pg_get_indexdef(i.indexrelid, k, true) ORDER BY k) AS cols, \
                     EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conrelid = i.indrelid \
                             AND con.conindid = i.indexrelid AND con.contype IN ('u', 'x')) AS is_unique \
              FROM pg_index i \
              JOIN pg_class ic ON ic.oid = i.indexrelid \
-             CROSS JOIN LATERAL generate_series(1, i.indnkeyatts) AS k \
+             CROSS JOIN LATERAL generate_series(1, {keys}) AS k \
              WHERE i.indrelid = $1 \
-             GROUP BY ic.relname, i.indexrelid, i.indisunique, i.indisprimary, i.indnatts \
-             ORDER BY ic.relname",
+             GROUP BY ic.relname, i.indexrelid, i.indrelid, i.indisunique, i.indisprimary, i.indnatts \
+             ORDER BY ic.relname"),
             &[&oid],
         )
         .await?;
@@ -485,12 +552,13 @@ async fn load_indexes(client: &Client, oid: u32) -> Result<Vec<RawIndex>, tokio_
 }
 
 /// 读出一张表（或视图）的结构，顺带算好网格里各列的引用方式。
-pub(crate) async fn table_columns(
+pub(super) async fn table_columns(
     client: &Client,
+    catalog: Catalog,
     table: &str,
 ) -> Result<(TableStructure, TableColumns), OpError> {
     let relation = resolve(client, table).await?;
-    let column_rows = client.query(COLUMN_SQL, &[&relation.oid]).await?;
+    let column_rows = client.query(&column_sql(catalog), &[&relation.oid]).await?;
     let columns: Vec<TableColumn> = column_rows
         .iter()
         .map(|row| TableColumn {
@@ -518,20 +586,24 @@ pub(crate) async fn table_columns(
         .collect();
 
     let constraint_rows = client.query(CONSTRAINT_SQL, &[&relation.oid]).await?;
-    let constraints: Vec<RawConstraint> = constraint_rows
-        .iter()
-        .map(|row| RawConstraint {
-            contype: first_char(row.get(0)),
-            columns: row.get(3),
-            ref_schema: row.get(4),
-            ref_table: row.get(5),
-            ref_columns: row.get(6),
-        })
-        .collect();
+    // CHECK (true) 等约束没有列，array_agg 返回 NULL。定位和关联只需要主键与外键。
+    let mut constraints = Vec::new();
+    for row in &constraint_rows {
+        let contype = first_char(row.try_get(0)?);
+        if matches!(contype, 'p' | 'f') {
+            constraints.push(RawConstraint {
+                contype,
+                columns: row.try_get(3)?,
+                ref_schema: row.try_get(4)?,
+                ref_table: row.try_get(5)?,
+                ref_columns: row.try_get(6)?,
+            });
+        }
+    }
 
     let is_table = relation.kind == ObjectKind::Table;
     let indexes = if is_table {
-        load_indexes(client, relation.oid).await?
+        load_indexes(client, catalog, relation.oid).await?
     } else {
         Vec::new()
     };
@@ -680,11 +752,12 @@ pub(crate) async fn table_columns(
     Ok((structure, table_columns))
 }
 
-pub(crate) async fn load_structure(
+pub(super) async fn load_structure(
     client: &Client,
+    catalog: Catalog,
     table: &str,
 ) -> Result<TableStructure, OpError> {
-    Ok(table_columns(client, table).await?.0)
+    Ok(table_columns(client, catalog, table).await?.0)
 }
 
 /// 分区信息：第一行是分区键（如果有），之后每个分区一行建表语句。
@@ -693,7 +766,10 @@ async fn partition_sql(
     relation: &Resolved,
 ) -> Result<Vec<String>, tokio_postgres::Error> {
     let mut lines = Vec::new();
-    // 不是分区表时函数返回 NULL
+    // 旧版本没有分区函数，普通表也不必多跑一次查询。
+    if relation.relkind != 'p' {
+        return Ok(lines);
+    }
     let key: Option<String> = client
         .query_one("SELECT pg_get_partkeydef($1)", &[&relation.oid])
         .await?
@@ -724,8 +800,12 @@ async fn partition_sql(
 }
 
 /// 表的 DDL。PostgreSQL 不保存建表原文，这里按系统目录重建；约束与索引的定义由服务器给出。
-async fn table_ddl(client: &Client, relation: &Resolved) -> Result<String, OpError> {
-    let column_rows = client.query(COLUMN_SQL, &[&relation.oid]).await?;
+async fn table_ddl(
+    client: &Client,
+    catalog: Catalog,
+    relation: &Resolved,
+) -> Result<String, OpError> {
+    let column_rows = client.query(&column_sql(catalog), &[&relation.oid]).await?;
     let mut lines: Vec<String> = Vec::new();
     for row in &column_rows {
         let name: String = row.get(0);
@@ -736,10 +816,15 @@ async fn table_ddl(client: &Client, relation: &Resolved) -> Result<String, OpErr
         let default_value: Option<String> = row.get(5);
         let mut line = format!("    {} {declared}", quote_ident(&name));
         if tag(generated.as_deref()) != '\0' {
-            line.push_str(&format!(
-                " GENERATED ALWAYS AS ({}) STORED",
-                default_value.as_deref().unwrap_or_default()
-            ));
+            let storage = match generated.as_deref() {
+                Some("s") => "STORED",
+                Some("v") => "VIRTUAL",
+                _ => return Err(invalid("无法识别生成列的存储方式")),
+            };
+            let expression = default_value
+                .as_deref()
+                .ok_or_else(|| invalid("生成列缺少表达式"))?;
+            line.push_str(&format!(" GENERATED ALWAYS AS ({expression}) {storage}"));
         } else if tag(identity.as_deref()) == 'a' {
             line.push_str(" GENERATED ALWAYS AS IDENTITY");
         } else if tag(identity.as_deref()) == 'd' {
@@ -787,7 +872,7 @@ async fn table_ddl(client: &Client, relation: &Resolved) -> Result<String, OpErr
         ddl.push_str(&format!("\n{partition}"));
     }
 
-    let indexes = load_indexes(client, relation.oid).await?;
+    let indexes = load_indexes(client, catalog, relation.oid).await?;
     // 主键和唯一约束的定义已经在约束里；这里只列单独建的索引
     for index in indexes.iter().filter(|index| index.origin == "c") {
         ddl.push_str(&format!("\n{};", index.definition));
@@ -805,10 +890,14 @@ async fn table_ddl(client: &Client, relation: &Resolved) -> Result<String, OpErr
     Ok(ddl)
 }
 
-pub(crate) async fn object_ddl(client: &Client, object: &DbObject) -> Result<String, OpError> {
+pub(super) async fn object_ddl(
+    client: &Client,
+    catalog: Catalog,
+    object: &DbObject,
+) -> Result<String, OpError> {
     // 先按对象类型分派：表和视图没有"所属表"，索引和触发器在对象列表里带着它
     match object.kind {
-        ObjectKind::Table | ObjectKind::View => relation_ddl(client, object).await,
+        ObjectKind::Table | ObjectKind::View => relation_ddl(client, catalog, object).await,
         ObjectKind::Index => index_or_trigger_ddl(client, object).await,
         ObjectKind::Trigger => {
             let Some(table) = object.table.as_deref() else {
@@ -836,11 +925,15 @@ pub(crate) async fn object_ddl(client: &Client, object: &DbObject) -> Result<Str
                 .ok_or_else(|| not_found(object))?;
             Ok(format!("{definition};"))
         }
-        ObjectKind::Function | ObjectKind::Procedure => routine_ddl(client, object).await,
+        ObjectKind::Function | ObjectKind::Procedure => routine_ddl(client, catalog, object).await,
     }
 }
 
-async fn routine_ddl(client: &Client, object: &DbObject) -> Result<String, OpError> {
+async fn routine_ddl(
+    client: &Client,
+    catalog: Catalog,
+    object: &DbObject,
+) -> Result<String, OpError> {
     let prokind = match object.kind {
         ObjectKind::Function => "f",
         ObjectKind::Procedure => "p",
@@ -850,36 +943,24 @@ async fn routine_ddl(client: &Client, object: &DbObject) -> Result<String, OpErr
         .name
         .split_once('.')
         .ok_or_else(|| not_found(object))?;
-    let rows = if let Some(signature) = object.signature.as_deref() {
-        client
-            .query(
+    let kind = catalog.routine_kind_sql();
+    let signature = object.signature.as_deref();
+    let rows = client
+        .query(
+            &format!(
                 "SELECT pg_get_functiondef(p.oid) \
-                 FROM pg_proc p \
-                 JOIN pg_namespace n ON n.oid = p.pronamespace \
-                 JOIN pg_language l ON l.oid = p.prolang \
-                 WHERE n.nspname = $1 AND p.proname = $2 AND p.prokind::text = $3 \
-                   AND pg_get_function_identity_arguments(p.oid) = $4 \
-                   AND l.lanname NOT IN ('internal', 'c') \
-                   AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' \
-                   AND has_schema_privilege(n.oid, 'USAGE')",
-                &[&schema, &name, &prokind, &signature],
-            )
-            .await?
-    } else {
-        client
-            .query(
-                "SELECT pg_get_functiondef(p.oid) \
-                 FROM pg_proc p \
-                 JOIN pg_namespace n ON n.oid = p.pronamespace \
-                 JOIN pg_language l ON l.oid = p.prolang \
-                 WHERE n.nspname = $1 AND p.proname = $2 AND p.prokind::text = $3 \
-                   AND l.lanname NOT IN ('internal', 'c') \
-                   AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' \
-                   AND has_schema_privilege(n.oid, 'USAGE')",
-                &[&schema, &name, &prokind],
-            )
-            .await?
-    };
+             FROM pg_proc p \
+             JOIN pg_namespace n ON n.oid = p.pronamespace \
+             JOIN pg_language l ON l.oid = p.prolang \
+             WHERE n.nspname = $1 AND p.proname = $2 AND {kind} = $3 \
+               AND ($4::text IS NULL OR pg_get_function_identity_arguments(p.oid) = $4) \
+               AND l.lanname NOT IN ('internal', 'c') \
+               AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' \
+               AND has_schema_privilege(n.oid, 'USAGE')"
+            ),
+            &[&schema, &name, &prokind, &signature],
+        )
+        .await?;
     match rows.as_slice() {
         [row] => {
             let definition = row
@@ -903,7 +984,11 @@ async fn routine_ddl(client: &Client, object: &DbObject) -> Result<String, OpErr
 }
 
 /// 表、分区表、视图、物化视图的定义。
-async fn relation_ddl(client: &Client, object: &DbObject) -> Result<String, OpError> {
+async fn relation_ddl(
+    client: &Client,
+    catalog: Catalog,
+    object: &DbObject,
+) -> Result<String, OpError> {
     let relation = resolve(client, &object.name).await?;
     if relation.kind == ObjectKind::View {
         let definition = client
@@ -924,7 +1009,7 @@ async fn relation_ddl(client: &Client, object: &DbObject) -> Result<String, OpEr
             structure_name(&relation.schema, &relation.name)
         ));
     }
-    table_ddl(client, &relation).await
+    table_ddl(client, catalog, &relation).await
 }
 
 fn structure_name(schema: &str, name: &str) -> String {

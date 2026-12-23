@@ -51,6 +51,15 @@ use crate::{
 
 use error::OpError;
 
+/// 安全闸门按别名查找重载时只读取一个 pg_proc 记录。通过 JSON 访问可选字段，
+/// 让旧目录也能匹配普通函数，同时排除聚合、窗口函数和不匹配的过程。
+pub(crate) const RESOLVE_ROUTINE_SQL: &str =
+    "SELECT n.nspname || '.' || p.proname, pg_get_function_identity_arguments(p.oid) \
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+    WHERE p.oid = to_regprocedure($1)::oid \
+    AND COALESCE(to_jsonb(p)->>'prokind', CASE WHEN to_jsonb(p)->>'proisagg' = 'false' \
+        AND to_jsonb(p)->>'proiswindow' = 'false' THEN 'f' END) = $2";
+
 /// 闲置后探活最多等多久。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 一次读操作允许的总时间：服务器先取消语句，客户端这层晚一点兜底（见 `read_budget`）。
@@ -103,6 +112,7 @@ type Operation<'a, T> = Pin<Box<dyn Future<Output = Result<T, OpError>> + Send +
 /// 一条活着的物理连接。
 struct LiveConn {
     client: Client,
+    catalog: schema::Catalog,
     /// 服务器那边结束了这条连接（被终止、超时断开、网络断了）时置位。
     broken: Arc<AtomicBool>,
     /// 链路（含隧道，如果有）。只是为了把它留住：只要这个字段还在，本机的监听端口就一直在。
@@ -339,8 +349,9 @@ impl PostgresDriver {
             }
             flag.store(true, Ordering::Release);
         });
-        let conn = LiveConn {
+        let mut conn = LiveConn {
             client,
+            catalog: schema::Catalog::default(),
             broken,
             _link: link,
             task,
@@ -355,13 +366,13 @@ impl PostgresDriver {
             conn.client
                 .batch_execute(&session_settings(self.read_only, &limits))
                 .await?;
-            conn.client.query_one("SELECT version()", &[]).await
+            schema::server_info(&conn.client).await
         };
-        let row = tokio::time::timeout(CONNECT_TIMEOUT, init)
+        let (version, catalog) = tokio::time::timeout(CONNECT_TIMEOUT, init)
             .await
             .map_err(|_| connect_timeout(&self.target))?
             .map_err(|err| error::classify(err, "初始化会话").error)?;
-        let version: String = row.get(0);
+        conn.catalog = catalog;
 
         // `PostgreSQL 16.4 (Debian 16.4-1.pgdg120+1) on x86_64-…` → `PostgreSQL 16.4`
         let label = version
@@ -399,7 +410,7 @@ impl PostgresDriver {
         retry: Retry,
         context: &str,
         budget: Duration,
-        mut op: impl for<'a> FnMut(&'a mut Client) -> Operation<'a, T> + Send,
+        mut op: impl for<'a> FnMut(&'a mut Client, schema::Catalog) -> Operation<'a, T> + Send,
     ) -> Result<T, AppError> {
         crate::jobs::phase(crate::jobs::Phase::Queued);
         let mut state = crate::jobs::interruptible(self.state.lock()).await?;
@@ -411,17 +422,21 @@ impl PostgresDriver {
                 state.conn = None;
                 crate::jobs::interruptible(self.establish(&mut state)).await??;
             }
-            let client = &mut state.conn.as_mut().expect("连接刚建好").client;
+            let conn = state.conn.as_mut().expect("连接刚建好");
             // 先把结果取出来再分支：操作借着的连接要在这里归还，下面的分支才能动 `state`
             crate::jobs::phase(crate::jobs::Phase::Executing);
-            let outcome =
-                match crate::jobs::interruptible(tokio::time::timeout(budget, op(client))).await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        state.conn = None;
-                        return Err(e);
-                    }
-                };
+            let outcome = match crate::jobs::interruptible(tokio::time::timeout(
+                budget,
+                op(&mut conn.client, conn.catalog),
+            ))
+            .await
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    state.conn = None;
+                    return Err(e);
+                }
+            };
             match outcome {
                 Ok(Ok(value)) => {
                     state.idle_since = Some(Instant::now());
@@ -465,7 +480,7 @@ impl PostgresDriver {
     async fn read<T: Send>(
         &self,
         context: &str,
-        op: impl for<'a> Fn(&'a mut Client) -> Operation<'a, T> + Send,
+        op: impl for<'a> Fn(&'a mut Client, schema::Catalog) -> Operation<'a, T> + Send,
     ) -> Result<T, AppError> {
         let budget = self.read_budget();
         self.run(Retry::Reads, context, budget, op).await
@@ -533,21 +548,21 @@ impl DbDriver for PostgresDriver {
     }
 
     async fn list_objects(&self) -> DriverResult<Vec<DbObject>> {
-        self.read("读取对象列表", |client| {
-            Box::pin(async move { schema::list_objects(client).await })
+        self.read("读取对象列表", |client, catalog| {
+            Box::pin(async move { schema::list_objects(client, catalog).await })
         })
         .await
     }
 
     async fn completion_schema(&self) -> DriverResult<Vec<SchemaEntry>> {
-        self.read("读取列信息", |client| {
+        self.read("读取列信息", |client, _| {
             Box::pin(async move { schema::completion_schema(client).await })
         })
         .await
     }
 
     async fn default_schema(&self) -> DriverResult<Option<String>> {
-        self.read("读取当前模式", |client| {
+        self.read("读取当前模式", |client, _| {
             Box::pin(async move { schema::default_schema(client).await })
         })
         .await
@@ -557,10 +572,10 @@ impl DbDriver for PostgresDriver {
         let table = table.to_string();
         let read_only = self.read_only;
         let mut info = self
-            .read("读取表结构", move |client| {
+            .read("读取表结构", move |client, catalog| {
                 // 操作可能重来一次，所以每次调用克隆一份输入；future 只借用连接，不借用闭包自己
                 let table = table.clone();
-                Box::pin(async move { schema::load_structure(client, &table).await })
+                Box::pin(async move { schema::load_structure(client, catalog, &table).await })
             })
             .await?;
         info.editable &= !read_only;
@@ -569,7 +584,7 @@ impl DbDriver for PostgresDriver {
 
     async fn diagram_tables(&self, names: &[String]) -> DriverResult<super::DiagramTables> {
         let names = names.to_vec();
-        self.read("读取 ER 图结构", move |client| {
+        self.read("读取 ER 图结构", move |client, _| {
             let names = names.clone();
             Box::pin(async move { schema::diagram_tables(client, &names).await })
         })
@@ -578,18 +593,18 @@ impl DbDriver for PostgresDriver {
 
     async fn object_ddl(&self, object: &DbObject) -> DriverResult<String> {
         let object = object.clone();
-        self.read("读取对象定义", move |client| {
+        self.read("读取对象定义", move |client, catalog| {
             let object = object.clone();
-            Box::pin(async move { schema::object_ddl(client, &object).await })
+            Box::pin(async move { schema::object_ddl(client, catalog, &object).await })
         })
         .await
     }
 
     async fn query(&self, request: &TableQuery) -> DriverResult<ResultSet> {
         let request = request.clone();
-        self.read("读取数据", move |client| {
+        self.read("读取数据", move |client, catalog| {
             let request = request.clone();
-            Box::pin(async move { query::execute(client, &request).await })
+            Box::pin(async move { query::execute(client, catalog, &request).await })
         })
         .await
     }
@@ -600,10 +615,11 @@ impl DbDriver for PostgresDriver {
         }
         let changes = changes.clone();
         // 只读内省，不写库：可以按读操作的重试策略
-        self.read("准备修改", move |client| {
+        self.read("准备修改", move |client, catalog| {
             let changes = changes.clone();
             Box::pin(async move {
-                let (info, columns) = schema::table_columns(client, &changes.table).await?;
+                let (info, columns) =
+                    schema::table_columns(client, catalog, &changes.table).await?;
                 // 值合不合法完全交给服务器按列的类型判断
                 grid::build_statements(
                     Dialect::Postgres,
@@ -624,7 +640,7 @@ impl DbDriver for PostgresDriver {
     }
 
     async fn database_name(&self) -> DriverResult<String> {
-        self.read("读取数据库名", |client| {
+        self.read("读取数据库名", |client, _| {
             Box::pin(async move {
                 let row = client
                     .query_one("SELECT current_database()", &[])
@@ -638,9 +654,9 @@ impl DbDriver for PostgresDriver {
 
     async fn image_table(&self, table: &str) -> DriverResult<ImageTable> {
         let table = table.to_string();
-        self.read("读取表结构", move |client| {
+        self.read("读取表结构", move |client, catalog| {
             let table = table.clone();
-            Box::pin(async move { guard::image_table(client, &table).await })
+            Box::pin(async move { guard::image_table(client, catalog, &table).await })
         })
         .await
     }
@@ -664,7 +680,7 @@ impl DbDriver for PostgresDriver {
             .read_budget()
             .saturating_mul(plan.statements() as u32)
             .min(WRITE_BUDGET_CAP);
-        self.run(Retry::Writes, "写入修改", budget, |client| {
+        self.run(Retry::Writes, "写入修改", budget, |client, _| {
             let plan = std::sync::Arc::clone(&plan);
             let hook = std::sync::Arc::clone(&hook);
             Box::pin(async move { guard::run(client, &plan, &hook).await })
@@ -681,7 +697,7 @@ impl DbDriver for PostgresDriver {
     ) -> DriverResult<RawRows> {
         let sql = sql.to_string();
         let params = params.to_vec();
-        self.read("执行查询", move |client| {
+        self.read("执行查询", move |client, _| {
             let sql = sql.clone();
             let params = params.clone();
             Box::pin(async move { guard::read_raw(client, &sql, &params, limit, wrap).await })
@@ -700,7 +716,7 @@ impl DbDriver for PostgresDriver {
             Retry::Once,
             "读取整表数据",
             SNAPSHOT_BUDGET,
-            move |client| {
+            move |client, _| {
                 let table = table.clone();
                 let mut sender = sender.clone();
                 Box::pin(async move { guard::stream(client, &table, &mut sender).await })
@@ -727,10 +743,15 @@ impl DbDriver for PostgresDriver {
             return Err(read_only_error());
         }
         let mut once = Some((sql, sink));
-        self.run(Retry::Once, "流式导出", SNAPSHOT_BUDGET, move |client| {
-            let (sql, sink) = once.take().expect("专用导出不会重试");
-            Box::pin(async move { guard::stream_csv(client, &sql, sink).await })
-        })
+        self.run(
+            Retry::Once,
+            "流式导出",
+            SNAPSHOT_BUDGET,
+            move |client, _| {
+                let (sql, sink) = once.take().expect("专用导出不会重试");
+                Box::pin(async move { guard::stream_csv(client, &sql, sink).await })
+            },
+        )
         .await
     }
 
@@ -745,7 +766,7 @@ impl DbDriver for PostgresDriver {
             Retry::Once,
             "读取整表数据",
             SNAPSHOT_BUDGET,
-            move |client| {
+            move |client, _| {
                 let table = table.clone();
                 let mut sender = sender.clone();
                 Box::pin(async move { guard::stream(client, &table, &mut sender).await })
@@ -770,7 +791,7 @@ impl DbDriver for PostgresDriver {
 impl PostgresDriver {
     pub(crate) async fn raw_sql(&self, sql: &str) -> DriverResult<()> {
         let sql = sql.to_string();
-        self.read("执行测试语句", move |client| {
+        self.read("执行测试语句", move |client, _| {
             let sql = sql.clone();
             Box::pin(async move { client.batch_execute(&sql).await.map_err(OpError::from) })
         })
@@ -780,7 +801,7 @@ impl PostgresDriver {
     /// 执行一条只返回一行一列的查询，结果按服务器的文本输出返回。
     pub(crate) async fn scalar(&self, sql: &str) -> DriverResult<String> {
         let sql = sql.to_string();
-        self.read("查询测试状态", move |client| {
+        self.read("查询测试状态", move |client, _| {
             let sql = sql.clone();
             Box::pin(async move {
                 let row = client.query_one(&sql, &[]).await?;
@@ -842,6 +863,21 @@ mod tests {
         let text = session_settings(false, &short);
         assert!(text.contains("SET statement_timeout = 1000"));
         assert!(text.contains("SET lock_timeout = 2500"));
+    }
+
+    #[test]
+    fn unexpected_values_are_never_coerced_to_false_or_corrupt_bytes() {
+        use crate::drivers::CellKind;
+        for value in ["", "unknown", "2"] {
+            assert!(schema::cell_from(CellKind::Bool, Some(value.into())).is_err());
+        }
+        for value in [r"\x0", r"\xzz", "ab"] {
+            assert!(schema::cell_from(CellKind::Bytes, Some(value.into())).is_err());
+        }
+        assert_eq!(
+            schema::cell_from(CellKind::Bytes, Some(r"\x".into())).unwrap(),
+            DbValue::Bytes(vec![]).to_cell()
+        );
     }
 
     #[test]

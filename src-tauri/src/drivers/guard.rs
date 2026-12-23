@@ -1208,37 +1208,20 @@ pub(crate) fn raw_cell(text: Option<String>) -> DbCell {
 }
 
 fn kind_of_text(text: &str) -> CellKind {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let unsigned = text.strip_prefix('+');
-    let signed = text.strip_prefix('-').or(unsigned);
-    let body = signed.unwrap_or(text);
-    let is_date = |date: &str| {
-        let bytes = date.as_bytes();
-        bytes.len() == 10
-            && bytes[4] == b'-'
-            && bytes[7] == b'-'
-            && digits(&date[..4])
-            && digits(&date[5..7])
-            && digits(&date[8..])
-    };
-    // `HH:MM` 或 `HH:MM:SS`
-    let is_clock = |clock: &str| {
-        let parts: Vec<&str> = clock.split(':').collect();
-        (parts.len() == 2 || parts.len() == 3) && parts.iter().all(|part| digits(part))
-    };
-    if digits(body) {
-        return if body.parse::<i64>().is_ok() {
+    use super::value::{all_ascii_digits, is_clock, is_date, is_decimal};
+
+    let body = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if all_ascii_digits(body) {
+        return if text.parse::<i64>().is_ok() {
             CellKind::Int
-        } else {
+        } else if text.parse::<u64>().is_ok() {
             CellKind::Uint
+        } else {
+            // 超出整数范围的精确数值仍保留原文，避免按无符号整数回传后溢出。
+            CellKind::Numeric
         };
     }
-    if text.contains('.')
-        && body.contains('.')
-        && body
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-    {
+    if text.contains('.') && is_decimal(text) {
         return CellKind::Numeric;
     }
     if is_date(text) {
@@ -1260,6 +1243,30 @@ mod tests {
     use super::*;
     use crate::drivers::{ObjectKind, TableColumn};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn raw_values_keep_precision_and_dotted_text() {
+        for (value, kind) in [
+            ("-9223372036854775808", CellKind::Int),
+            ("18446744073709551615", CellKind::Uint),
+            ("18446744073709551616", CellKind::Numeric),
+            ("-18446744073709551615", CellKind::Numeric),
+            ("1.20", CellKind::Numeric),
+            ("192.168.1.1", CellKind::Text),
+            ("..", CellKind::Text),
+            ("1:2", CellKind::Text),
+            ("12:3雪", CellKind::Text),
+            ("12:34:56.123", CellKind::Time),
+            ("2025-03-01 00:00:00.000", CellKind::DateTime),
+        ] {
+            let cell = raw_cell(Some(value.into()));
+            assert_eq!(cell.kind, kind);
+            assert_eq!(
+                cell.to_value().unwrap().to_cell().value.as_deref(),
+                Some(value)
+            );
+        }
+    }
 
     fn structure(key_columns: Option<Vec<&str>>) -> TableStructure {
         let column = |name: &str, primary_key: bool| TableColumn {

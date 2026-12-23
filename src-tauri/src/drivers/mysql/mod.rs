@@ -64,6 +64,22 @@ async fn try_set_statement_timeout(conn: &mut Conn, sql: String) -> Result<bool,
     }
 }
 
+/// 部分 MariaDB 兼容服务会保留 5.5.5 前缀。只用版本字符串判断，不依赖额外的服务器变量。
+fn server_label(version: &str) -> (String, bool) {
+    let version = version.trim();
+    let lower = version.to_ascii_lowercase();
+    if let Some(pos) = lower.find("-mariadb") {
+        let number = version[..pos]
+            .strip_prefix("5.5.5-")
+            .unwrap_or(&version[..pos]);
+        (format!("MariaDB {number}"), true)
+    } else if lower.contains("mariadb") {
+        (version.to_string(), true)
+    } else {
+        (format!("MySQL {version}").trim_end().to_owned(), false)
+    }
+}
+
 /// 一次操作失败后要不要换个连接重来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Retry {
@@ -158,7 +174,16 @@ pub(crate) fn text_column(row: &mysql::Row, index: usize) -> Result<Option<Strin
 fn text_of(value: &Value) -> Result<Option<String>, AppError> {
     Ok(match value {
         Value::NULL => None,
-        Value::Bytes(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        Value::Bytes(bytes) => Some(
+            std::str::from_utf8(bytes)
+                .map_err(|_| {
+                    AppError::new(
+                        ErrorCode::Database,
+                        "MySQL 元数据或列文本含无效 UTF-8，无法无损读取",
+                    )
+                })?
+                .to_owned(),
+        ),
         Value::Int(value) => Some(value.to_string()),
         Value::UInt(value) => Some(value.to_string()),
         other => {
@@ -366,12 +391,13 @@ impl MysqlDriver {
 
         // 连接字符集固定成 utf8mb4，表情、生僻字才不会在往返中走样
         conn.query_drop("SET NAMES utf8mb4").await.map_err(init)?;
-        let (version, _comment): (String, String) = conn
-            .query_first("SELECT VERSION(), @@version_comment")
+        let version_row: mysql::Row = conn
+            .query_first("SELECT VERSION()")
             .await
             .map_err(init)?
             .ok_or_else(|| AppError::internal("MySQL 服务器没有报告版本"))?;
-        let mariadb = version.contains("MariaDB");
+        let version = text_column(&version_row, 0)?.unwrap_or_default();
+        let (label, mariadb) = server_label(&version);
         // 服务器端的单条语句超时（客户端这层另有兜底）。MySQL 按毫秒、只管 SELECT，而且只对走常规
         // 执行路径的语句生效——`SELECT SLEEP()`、`BENCHMARK()` 这类不会被它打断；MariaDB 按秒，
         // 执行中任何语句都会被打断。
@@ -404,15 +430,6 @@ impl MysqlDriver {
                 .await
                 .map_err(init)?;
         }
-        // `11.4.2-MariaDB-1:11.4.2+maria~ubu2404` → `MariaDB 11.4.2`
-        let label = if mariadb {
-            format!(
-                "MariaDB {}",
-                version.split("-MariaDB").next().unwrap_or(&version)
-            )
-        } else {
-            format!("MySQL {version}")
-        };
         *self.engine.lock().map_err(|_| poisoned())? = label;
 
         state.conn = Some(conn);
@@ -855,6 +872,20 @@ mod tests {
             )),
             Value::Bytes(b"1.2300".to_vec())
         );
+    }
+
+    #[test]
+    fn server_labels_respect_mariadb_prefix_and_case() {
+        assert_eq!(
+            server_label("5.5.5-10.6.1-mariadb-log"),
+            ("MariaDB 10.6.1".into(), true)
+        );
+        assert_eq!(
+            server_label("11.4.2-MariaDB-ubu2404"),
+            ("MariaDB 11.4.2".into(), true)
+        );
+        assert_eq!(server_label("5.5.5-log"), ("MySQL 5.5.5-log".into(), false));
+        assert!(text_of(&Value::Bytes(vec![0xff])).is_err());
     }
 
     #[test]

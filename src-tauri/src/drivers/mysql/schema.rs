@@ -82,8 +82,13 @@ where
 
 /// 兼容库可能把 DATA_TYPE 返回为数字或 NULL，此时从完整的列类型取基础类型名。
 fn base_type<'a>(data_type: &'a str, column_type: &'a str) -> &'a str {
+    let data_type = data_type.trim();
     if data_type.bytes().all(|b| b.is_ascii_digit()) {
-        column_type.split(['(', ' ']).next().unwrap_or_default()
+        column_type
+            .trim_start()
+            .split(['(', ' '])
+            .next()
+            .unwrap_or_default()
     } else {
         data_type
     }
@@ -153,7 +158,40 @@ struct RawColumn {
 struct RawIndex {
     name: String,
     unique: bool,
-    columns: Vec<String>,
+    columns: Vec<Option<String>>,
+    ordered: bool,
+}
+
+impl RawIndex {
+    // 目录按 SEQ_IN_INDEX 返回。不能拿异常序号当数组长度或下标，也不能用残缺的主键定位写入。
+    fn push(&mut self, position: Option<&str>, column: Option<String>) {
+        let position = position.and_then(|p| p.trim().parse::<usize>().ok());
+        self.ordered &= position == Some(self.columns.len() + 1);
+        self.columns.push(column.filter(|c| !c.is_empty()));
+    }
+
+    fn key_columns(&self) -> Option<Vec<String>> {
+        if !self.unique || !self.ordered || self.columns.is_empty() {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.columns
+            .iter()
+            .map(|c| {
+                c.as_ref()
+                    .filter(|name| seen.insert(name.as_str()))
+                    .cloned()
+            })
+            .collect()
+    }
+}
+
+fn nullable(value: Option<&str>) -> bool {
+    value.is_some_and(|s| {
+        matches!(s.trim(), "1")
+            || s.trim().eq_ignore_ascii_case("yes")
+            || s.trim().eq_ignore_ascii_case("true")
+    })
 }
 
 // MySQL 5.6 和 AnalyticDB 的 COLUMNS 没有 GENERATION_EXPRESSION。
@@ -203,7 +241,7 @@ pub(crate) async fn diagram_tables(
             .push(DiagramColumn {
                 name: text_column(&row, 1)?.unwrap_or_default(),
                 declared_type: text_column(&row, 2)?.unwrap_or_default(),
-                nullable: matches!(text_column(&row, 3)?.as_deref(), Some("YES" | "1")),
+                nullable: nullable(text_column(&row, 3)?.as_deref()),
                 primary_key: text_column(&row, 4)?.as_deref() == Some("PRI"),
             });
     }
@@ -431,7 +469,7 @@ pub(crate) async fn table_columns(
                 // MariaDB 把"默认值是 NULL"写成字符串 NULL；MySQL 给的是真正的 NULL
                 default_value: text_column(row, 1)?.filter(|default| default != "NULL"),
                 // AnalyticDB 也可能用 1 / 0 表示可空性。
-                nullable: matches!(text_column(row, 2)?.as_deref(), Some("YES" | "1")),
+                nullable: nullable(text_column(row, 2)?.as_deref()),
                 data_type: text_column(row, 3)?.unwrap_or_default(),
                 column_type: text_column(row, 4)?.unwrap_or_default(),
                 extra: text_column(row, 5)?.unwrap_or_default(),
@@ -446,10 +484,8 @@ pub(crate) async fn table_columns(
     for row in &rows(conn, INDEX_SQL, params.clone()).await? {
         let index_name = text_column(row, 0)?.unwrap_or_default();
         let unique = text_column(row, 1)?.as_deref() == Some("0");
-        let position: usize = text_column(row, 2)?
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(1);
-        let column = text_column(row, 3)?.unwrap_or_default();
+        let position = text_column(row, 2)?;
+        let column = text_column(row, 3)?;
         let index = match indexes
             .iter_mut()
             .position(|index| index.name == index_name)
@@ -460,21 +496,23 @@ pub(crate) async fn table_columns(
                     name: index_name,
                     unique,
                     columns: Vec::new(),
+                    ordered: true,
                 });
                 indexes.last_mut().expect("刚放进去的索引")
             }
         };
-        // 行已经按 SEQ_IN_INDEX 排好；位置只用来兜底（表达式索引的列名可能为空）
-        if index.columns.len() < position {
-            index.columns.resize(position, String::new());
-        }
-        index.columns[position - 1] = column;
+        index.unique &= unique;
+        index.push(position.as_deref(), column);
     }
 
-    let primary_key: Vec<String> = indexes
+    let primary_key = indexes
         .iter()
         .find(|index| index.name == "PRIMARY")
-        .map(|index| index.columns.clone())
+        .and_then(RawIndex::key_columns)
+        .filter(|keys| {
+            keys.iter()
+                .all(|key| raw.iter().any(|col| &col.name == key))
+        })
         .unwrap_or_default();
 
     let foreign_keys: Vec<ForeignKey> = rows(conn, FOREIGN_KEY_SQL, params.clone())
@@ -528,7 +566,7 @@ pub(crate) async fn table_columns(
                 } else {
                     "c".to_string()
                 },
-                columns: index.columns.iter().map(|c| Some(c.clone())).collect(),
+                columns: index.columns.clone(),
             })
             .collect(),
         foreign_keys,
@@ -536,7 +574,7 @@ pub(crate) async fn table_columns(
         editable: key_columns.is_some(),
         autoincrement: raw
             .iter()
-            .any(|column| column.extra.contains("auto_increment")),
+            .any(|column| column.extra.to_ascii_lowercase().contains("auto_increment")),
     };
 
     let mut sql = Vec::with_capacity(raw.len());
@@ -677,6 +715,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn broken_index_metadata_never_becomes_a_partial_write_key() {
+        let new = || RawIndex {
+            name: "PRIMARY".into(),
+            unique: true,
+            columns: Vec::new(),
+            ordered: true,
+        };
+        for position in [
+            None,
+            Some("0"),
+            Some("1"),
+            Some("3"),
+            Some("18446744073709551615"),
+            Some("x"),
+        ] {
+            let mut index = new();
+            index.push(Some("1"), Some("a".into()));
+            index.push(position, Some("b".into()));
+            assert_eq!(index.key_columns(), None);
+            assert_eq!(index.columns.len(), 2);
+        }
+        let mut duplicate = new();
+        duplicate.push(Some("1"), Some("a".into()));
+        duplicate.push(Some("2"), Some("a".into()));
+        assert_eq!(duplicate.key_columns(), None);
+        let mut index = new();
+        index.push(Some("1"), Some("a".into()));
+        assert_eq!(index.key_columns(), Some(vec!["a".into()]));
+        index.push(Some("2"), None);
+        assert_eq!(index.columns[1], None);
+        assert_eq!(index.key_columns(), None);
+    }
+
+    #[test]
     fn column_query_works_without_generation_expression() {
         // 用内存表模拟 MySQL 5.6 / AnalyticDB 的列清单，执行驱动实际使用的查询。
         let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -700,6 +772,8 @@ mod tests {
 
     #[test]
     fn numeric_or_missing_type_codes_use_the_column_declaration() {
+        assert_eq!(base_type(" 8 ", "  bigint unsigned"), "bigint");
+        assert!(nullable(Some(" yes ")) && nullable(Some("true")) && !nullable(Some("NO")));
         assert_eq!(base_type("8", "bigint unsigned"), "bigint");
         assert_eq!(base_type("", "decimal(12,4)"), "decimal");
         assert_eq!(base_type("longtext", "json"), "longtext");

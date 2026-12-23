@@ -13,6 +13,7 @@ use crate::drivers::{
     session::OpError,
     CellKind, ColumnMeta, DbCell, Dialect, ResultSet, TableQuery,
 };
+use crate::error::{AppError, ErrorCode};
 
 pub(crate) fn cell(kind: CellKind, text: Option<String>) -> DbCell {
     // 取值语句已经让服务器按规范文本给出这一列，这里不需要再转换；NULL 的类型就是 NULL
@@ -25,6 +26,17 @@ pub(crate) fn cell(kind: CellKind, text: Option<String>) -> DbCell {
             kind: CellKind::Null,
             value: None,
         },
+    }
+}
+
+// 浏览时保留无法按 UTF-8 展示的原始字节。结构名与事务镜像仍严格校验，避免损坏的文本写回数据库。
+fn display_bytes(kind: CellKind, bytes: &[u8]) -> DbCell {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => cell(kind, Some(text.to_owned())),
+        Err(_) => cell(
+            CellKind::Bytes,
+            Some(crate::drivers::value::hex_encode(bytes)),
+        ),
     }
 }
 
@@ -48,9 +60,12 @@ pub(crate) async fn execute(conn: &mut Conn, request: &TableQuery) -> Result<Res
             .await
             .map_err(|err| classify(err, "统计行数"))?;
         count_row
-            .and_then(|row| text_column(&row, 0).ok().flatten())
-            .and_then(|text| text.parse().ok())
-            .unwrap_or(0)
+            .as_ref()
+            .map(|row| text_column(row, 0))
+            .transpose()?
+            .flatten()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .ok_or_else(|| AppError::new(ErrorCode::Database, "MySQL 没有返回有效的行数"))?
     };
     crate::jobs::phase(crate::jobs::Phase::Executing);
     let output_len = shape.output_len;
@@ -66,8 +81,11 @@ pub(crate) async fn execute(conn: &mut Conn, request: &TableQuery) -> Result<Res
         .map(|row| {
             (0..output_len)
                 .map(|index| {
-                    let text = text_column(row, index).map_err(OpError::from)?;
-                    Ok(cell(columns.kinds[index], text))
+                    let kind = columns.kinds[index];
+                    match row.as_ref(index) {
+                        Some(mysql::Value::Bytes(bytes)) => Ok(display_bytes(kind, bytes)),
+                        _ => Ok(cell(kind, text_column(row, index)?)),
+                    }
                 })
                 .collect::<Result<Vec<_>, OpError>>()
         })
@@ -92,4 +110,24 @@ pub(crate) async fn execute(conn: &mut Conn, request: &TableQuery) -> Result<Res
         key_columns: info.key_columns.clone().unwrap_or_default(),
         ..page
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_text_preserves_bytes_and_valid_text_keeps_its_kind() {
+        let bad = display_bytes(CellKind::Text, &[0, 0xff, b'X']);
+        assert_eq!(bad.kind, CellKind::Bytes);
+        assert_eq!(bad.value.as_deref(), Some("00ff58"));
+        assert_eq!(
+            display_bytes(CellKind::Text, "汉字".as_bytes()).kind,
+            CellKind::Text
+        );
+        assert_eq!(
+            display_bytes(CellKind::Bytes, b"FFFF").value.as_deref(),
+            Some("FFFF")
+        );
+    }
 }

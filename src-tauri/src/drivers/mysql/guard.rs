@@ -4,7 +4,7 @@
 //! 事务提交途中连接断开时结果未知，由会话层标记，绝不自动重来（与网格写入同一条规则）。
 
 use async_trait::async_trait;
-use mysql::{prelude::Queryable, Conn, TxOpts};
+use mysql::{consts::ColumnType, prelude::Queryable, Column, Conn, TxOpts};
 
 use super::{error::classify, params, query::cell, text_column};
 use crate::{
@@ -14,7 +14,8 @@ use crate::{
             RawRows, RowImage, TxPlan, WriteStep, BATCH_ROWS,
         },
         session::OpError,
-        Captured, DbValue, Dialect,
+        value::hex_encode,
+        Captured, CellKind, DbCell, DbValue, Dialect,
     },
     error::AppError,
 };
@@ -225,12 +226,60 @@ async fn run_transaction(
     }
 }
 
-/// 二进制协议下服务器给的是带类型的值；这里把它们写回服务器的文本写法。
-/// 文本协议（不带参数的查询）给的全是字符串，不经过这里。
-fn value_text(value: Option<&mysql::Value>) -> Result<Option<String>, AppError> {
-    Ok(match value {
-        None | Some(mysql::Value::NULL) => None,
-        Some(mysql::Value::Bytes(bytes)) => Some(String::from_utf8_lossy(bytes).into_owned()),
+/// 文本协议也用 Bytes 传数字和日期。只有二进制字符串（字符集 63）、位串和空间等
+/// 原始数据按十六进制显示。遇到标成文本的无效 UTF-8 也要保留原字节。
+fn wire_text<'a>(column: &Column, bytes: &'a [u8]) -> Option<&'a str> {
+    use ColumnType::*;
+    let ty = column.column_type();
+    let binary = matches!(ty, MYSQL_TYPE_BIT | MYSQL_TYPE_GEOMETRY | MYSQL_TYPE_VECTOR)
+        || (column.character_set() == 63
+            && (ty.is_character_type()
+                || matches!(
+                    ty,
+                    MYSQL_TYPE_TINY_BLOB | MYSQL_TYPE_MEDIUM_BLOB | MYSQL_TYPE_LONG_BLOB
+                )));
+    if binary {
+        None
+    } else {
+        std::str::from_utf8(bytes).ok()
+    }
+}
+
+fn append_fraction(text: &mut String, micros: u32, scale: u8) -> Result<(), AppError> {
+    if micros > 999_999 {
+        return Err(AppError::new(
+            crate::error::ErrorCode::Database,
+            "MySQL 返回的微秒数超出范围",
+        ));
+    }
+    // DATETIME(3) 的午夜也带 .000。若声明精度不足以表示收到的值，保留完整微秒。
+    let scale = if scale <= 6 && micros.is_multiple_of(10u32.pow(6 - u32::from(scale))) {
+        scale
+    } else if micros != 0 {
+        6
+    } else {
+        0
+    };
+    if scale > 0 {
+        text.push('.');
+        text.push_str(&format!("{micros:06}")[..usize::from(scale)]);
+    }
+    Ok(())
+}
+
+fn wire_cell(column: &Column, value: Option<&mysql::Value>) -> Result<DbCell, AppError> {
+    let text = match value {
+        None => return Err(AppError::internal("MySQL 返回的列数不足")),
+        Some(mysql::Value::NULL) => None,
+        Some(mysql::Value::Bytes(bytes)) => match wire_text(column, bytes) {
+            Some(text) => Some(text.to_owned()),
+            None => {
+                return Ok(DbCell {
+                    kind: CellKind::Bytes,
+                    value: Some(hex_encode(bytes)),
+                })
+            }
+        },
         Some(mysql::Value::Int(value)) => Some(value.to_string()),
         Some(mysql::Value::UInt(value)) => Some(value.to_string()),
         Some(mysql::Value::Float(value)) => Some(
@@ -244,25 +293,26 @@ fn value_text(value: Option<&mysql::Value>) -> Result<Option<String>, AppError> 
         }
         Some(mysql::Value::Date(year, month, day, hour, minute, second, micros)) => {
             let mut text = format!("{year:04}-{month:02}-{day:02}");
-            if *hour != 0 || *minute != 0 || *second != 0 || *micros != 0 {
+            // 二进制协议的 DATE 和午夜 DATETIME 可能只带年月日，必须看列类型。
+            if !matches!(
+                column.column_type(),
+                ColumnType::MYSQL_TYPE_DATE | ColumnType::MYSQL_TYPE_NEWDATE
+            ) {
                 text.push_str(&format!(" {hour:02}:{minute:02}:{second:02}"));
-                if *micros != 0 {
-                    text.push_str(&format!(".{micros:06}"));
-                }
+                append_fraction(&mut text, *micros, column.decimals())?;
             }
             Some(text)
         }
         Some(mysql::Value::Time(negative, days, hours, minutes, seconds, micros)) => {
             let mut text = format!(
                 "{:02}:{minutes:02}:{seconds:02}",
-                days * 24 + u32::from(*hours)
+                u64::from(*days) * 24 + u64::from(*hours)
             );
-            if *micros != 0 {
-                text.push_str(&format!(".{micros:06}"));
-            }
+            append_fraction(&mut text, *micros, column.decimals())?;
             Some(if *negative { format!("-{text}") } else { text })
         }
-    })
+    };
+    Ok(raw_cell(text))
 }
 
 async fn read(
@@ -297,8 +347,8 @@ async fn collect<P: mysql::prelude::Protocol>(
     mut result: mysql::QueryResult<'_, '_, P>,
     limit: u64,
 ) -> Result<RawRows, OpError> {
-    let columns: Vec<RawColumn> = result
-        .columns_ref()
+    let fields = result.columns().unwrap_or_default();
+    let columns: Vec<RawColumn> = fields
         .iter()
         .map(|column| RawColumn {
             name: column.name_str().into_owned(),
@@ -318,8 +368,8 @@ async fn collect<P: mysql::prelude::Protocol>(
             break;
         }
         let mut cells = Vec::with_capacity(width);
-        for index in 0..width {
-            cells.push(raw_cell(value_text(row.as_ref(index))?));
+        for (index, column) in fields.iter().enumerate() {
+            cells.push(wire_cell(column, row.as_ref(index))?);
         }
         rows.push(cells);
     }
@@ -483,23 +533,18 @@ pub(super) async fn stream_csv(
         .await
         .map_err(failed)?;
     let mut result = conn.query_iter(sql).await.map_err(failed)?;
-    let columns = result.columns_ref();
-    let width = columns.len();
+    let columns = result.columns().unwrap_or_default();
     let header = crate::drivers::csv::CsvSink::header(columns.iter().map(|c| c.name_str()));
     sink.send(header).await?;
     while let Some(row) = result.next().await.map_err(failed)? {
-        for i in 0..width {
+        for (i, column) in columns.iter().enumerate() {
             match row.as_ref(i) {
-                Some(mysql::Value::Bytes(bytes)) => {
-                    let text = std::str::from_utf8(bytes).map_err(|_| {
-                        AppError::new(
-                            crate::error::ErrorCode::Validation,
-                            "查询含非 UTF-8 二进制，请在 SQL 中用 HEX() 转换后导出",
-                        )
-                    })?;
-                    sink.cell(i, Some(text));
-                }
-                value => sink.cell(i, value_text(value)?.as_deref()),
+                // 全量导出的正常文本直接借用，避免为每个字段分配字符串。
+                Some(mysql::Value::Bytes(bytes)) => match wire_text(column, bytes) {
+                    Some(text) => sink.cell(i, Some(text)),
+                    None => sink.cell(i, Some(&hex_encode(bytes))),
+                },
+                value => sink.cell(i, wire_cell(column, value)?.value.as_deref()),
             }
         }
         if let Some(packet) = sink.end_row() {
@@ -511,4 +556,33 @@ pub(super) async fn stream_csv(
         sink.send(packet).await?;
     }
     conn.query_drop("ROLLBACK").await.map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocol_values_never_replace_invalid_bytes_or_drop_midnight() {
+        let text = Column::new(ColumnType::MYSQL_TYPE_VAR_STRING).with_character_set(45);
+        let bad = mysql::Value::Bytes(vec![0xff, 0]);
+        assert_eq!(
+            wire_cell(&text, Some(&bad)).unwrap(),
+            DbValue::Bytes(vec![255, 0]).to_cell()
+        );
+        let dt = Column::new(ColumnType::MYSQL_TYPE_DATETIME).with_decimals(3);
+        let zero = mysql::Value::Date(0, 0, 0, 0, 0, 0, 0);
+        assert_eq!(
+            wire_cell(&dt, Some(&zero)).unwrap().value.as_deref(),
+            Some("0000-00-00 00:00:00.000")
+        );
+        let precise = mysql::Value::Date(2025, 1, 1, 0, 0, 0, 123456);
+        assert_eq!(
+            wire_cell(&dt, Some(&precise)).unwrap().value.as_deref(),
+            Some("2025-01-01 00:00:00.123456")
+        );
+        let invalid = mysql::Value::Date(2025, 1, 1, 0, 0, 0, 1_000_000);
+        assert!(wire_cell(&dt, Some(&invalid)).is_err());
+        assert!(wire_cell(&dt, None).is_err());
+    }
 }

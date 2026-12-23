@@ -721,9 +721,7 @@ async fn find_object(
             );
             let rows = session
                 .read_raw(
-                    "SELECT n.nspname || '.' || p.proname, pg_get_function_identity_arguments(p.oid) \
-                     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
-                     WHERE p.oid = to_regprocedure($1)::oid AND p.prokind::text = $2",
+                    crate::drivers::postgres::RESOLVE_ROUTINE_SQL,
                     &[text(probe), text(prokind)],
                     2,
                     false,

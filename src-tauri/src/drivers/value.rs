@@ -201,11 +201,11 @@ fn is_infinity(text: &str) -> bool {
     matches!(text.trim(), "infinity" | "-infinity")
 }
 
-fn all_ascii_digits(text: &str) -> bool {
+pub(super) fn all_ascii_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn is_date(text: &str) -> bool {
+pub(super) fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes.len() == 10
         && bytes[4] == b'-'
@@ -216,9 +216,10 @@ fn is_date(text: &str) -> bool {
 }
 
 /// `HH:MM[:SS[.小数]]`。秒可以省略（MySQL 与 PostgreSQL 都接受 `12:34`）。
-fn is_clock(text: &str) -> bool {
+pub(super) fn is_clock(text: &str) -> bool {
     let bytes = text.as_bytes();
-    if bytes.len() < 5
+    if !text.is_ascii()
+        || bytes.len() < 5
         || bytes[2] != b':'
         || !all_ascii_digits(&text[0..2])
         || !all_ascii_digits(&text[3..5])
@@ -277,7 +278,7 @@ fn split_date_time(text: &str) -> Option<(&str, &str)> {
 }
 
 /// 十进制数：`123`、`-1.5`、`.25`、`1e-8`，以及 PostgreSQL 数值类型支持的 `NaN`、`Infinity`。
-fn is_decimal(text: &str) -> bool {
+pub(super) fn is_decimal(text: &str) -> bool {
     let text = text.trim();
     if matches!(text, "NaN" | "Infinity" | "-Infinity") {
         return true;
@@ -317,7 +318,7 @@ fn normalize_uuid(text: &str) -> Option<String> {
     } else {
         return None;
     };
-    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if hex.len() != 32 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let hex = hex.to_ascii_lowercase();
@@ -331,7 +332,7 @@ fn normalize_uuid(text: &str) -> Option<String> {
     ))
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
@@ -979,6 +980,9 @@ mod tests {
             cell(CellKind::Numeric, Some("1e")),
             cell(CellKind::Json, Some("{")),
             cell(CellKind::Uuid, Some("abc")),
+            cell(CellKind::Uuid, Some("12345678-1234-1234-1234-1234567890--")),
+            cell(CellKind::Time, Some("12:3雪")),
+            cell(CellKind::DateTime, Some("2026-02-02 12:3雪")),
             cell(CellKind::Uuid, Some("0e1c5f4e-3b0a-4a67-9a2f1d2e3f4a5b6c")),
             cell(CellKind::Date, Some("31/12/2026")),
             cell(CellKind::Date, Some("2026-13-01x")),

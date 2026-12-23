@@ -8,8 +8,12 @@ use crate::drivers::{
     ColumnMeta, Dialect, ResultSet, TableQuery,
 };
 
-pub(crate) async fn execute(client: &Client, request: &TableQuery) -> Result<ResultSet, OpError> {
-    let (info, columns) = schema::table_columns(client, &request.table).await?;
+pub(super) async fn execute(
+    client: &Client,
+    catalog: schema::Catalog,
+    request: &TableQuery,
+) -> Result<ResultSet, OpError> {
+    let (info, columns) = schema::table_columns(client, catalog, &request.table).await?;
     let (plan, shape) = build_select(
         Dialect::Postgres,
         &info,

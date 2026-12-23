@@ -989,9 +989,10 @@ async fn every_type_round_trips_as_the_servers_own_text() {
             if column.name == "geo" {
                 continue;
             }
+            // 二进制和位串可能不是 UTF-8，按服务器的规范表示逐字比较，不能先做有损解码。
             assert_eq!(
-                server_text(&driver, &table, &column.name, 1).await,
-                server_text(&driver, &table, &column.name, 3).await,
+                canonical(&driver, &table, &column.name, 1).await,
+                canonical(&driver, &table, &column.name, 3).await,
                 "写回后列 {} 走样了",
                 column.name
             );
@@ -2270,4 +2271,56 @@ fn assert_partial_lists_agree(
         extra.is_empty() && missing.is_empty(),
         "补全清单与对象树不一致：多了 {extra:?}，少了 {missing:?}"
     );
+}
+
+/// 文本协议与预编译协议都要保住二进制、空串、NULL 和午夜时间。
+#[tokio::test]
+async fn compat_binary_and_midnight() {
+    for fixture in engines() {
+        let driver = connect(&fixture, SslMode::Disabled, true).await;
+        for args in [vec![], vec![DbValue::Int(1)]] {
+            let marker = if args.is_empty() { "1" } else { "?" };
+            let sql = format!(
+                "SELECT UNHEX('00ff41') AS b, UNHEX('4142') AS ascii_bytes,
+                        '' AS empty_text, NULL AS missing,
+                        CAST('2025-03-01' AS DATETIME) AS midnight, CAST('2025-03-01' AS DATE) AS day_only,
+                        '中文' AS txt, CAST('2025-03-01' AS DATETIME(3)) AS precise WHERE {marker}=1"
+            );
+            let result = driver.read_raw(&sql, &args, 1, true).await.unwrap();
+            let row = &result.rows[0];
+            assert_eq!(row[0], DbValue::Bytes(vec![0, 255, 65]).to_cell());
+            assert_eq!(row[1], DbValue::Bytes(vec![65, 66]).to_cell());
+            assert_eq!(row[2], text(""));
+            assert_eq!(row[3], DbValue::Null.to_cell());
+            assert_eq!(row[4].value.as_deref(), Some("2025-03-01 00:00:00"));
+            assert_eq!(row[5].value.as_deref(), Some("2025-03-01"));
+            assert_eq!(row[6], text("中文"));
+            assert_eq!(row[7].value.as_deref(), Some("2025-03-01 00:00:00.000"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn compat_binary_stream_csv() {
+    use crate::drivers::csv::{CsvSink, Packet};
+    for fixture in engines() {
+        let driver = connect(&fixture, SslMode::Disabled, true).await;
+        let (send, mut recv) = tokio::sync::mpsc::channel(4);
+        driver
+            .stream_csv(
+                "SELECT UNHEX('00ff41') AS b, UNHEX('4142') AS a, '' AS e, NULL AS n, '甲,乙' AS t"
+                    .into(),
+                CsvSink::new(send, 100),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(recv.recv().await, Some(Packet::Header(_, 5))));
+        let Some(Packet::Data(data, 1)) = recv.recv().await else {
+            panic!("缺少一行 CSV")
+        };
+        assert_eq!(
+            String::from_utf8(data).unwrap(),
+            "00ff41,4142,\"\",,\"甲,乙\"\n"
+        );
+    }
 }
